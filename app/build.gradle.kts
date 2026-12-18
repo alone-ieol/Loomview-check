@@ -15,6 +15,13 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0-p2"
+
+        // SECURITY: remote (http/https/ws/wss) sub-resources are blocked by UrlPolicy by default.
+        // Developers can opt in for debugging only:  ./gradlew assembleDebug -Ploomview.allowRemoteContent=true
+        // Release builds also have no INTERNET permission, so this flag has no effect there.
+        val allowRemoteContent =
+            (project.findProperty("loomview.allowRemoteContent") as? String)?.toBoolean() ?: false
+        buildConfigField("boolean", "ALLOW_REMOTE_CONTENT", allowRemoteContent.toString())
     }
 
     buildTypes {
@@ -35,6 +42,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"
@@ -82,4 +90,7 @@ dependencies {
     implementation("androidx.documentfile:documentfile:1.0.1")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // Unit tests (pure JVM; UrlPolicy's string-based helpers)
+    testImplementation("junit:junit:4.13.2")
 }
