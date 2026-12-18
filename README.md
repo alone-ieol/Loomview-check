@@ -18,7 +18,7 @@ Loomview is an open-source Android live wallpaper app that lets you set **any HT
 
 - **Particles, WebGL shaders, canvas animations** — anything web-based works.
 - **Touch-reactive** — your wallpaper can receive and respond to finger touches.
-- **Fully offline** — files are loaded directly from your device via the Storage Access Framework. No cloud, no tracking.
+- **Fully offline** — files are loaded directly from your device via the Storage Access Framework. No cloud, no tracking. Release builds do not request the `INTERNET` permission, so a wallpaper cannot phone home (see [Security model](#security-model)).
 
 ## Screenshots
 
@@ -47,8 +47,8 @@ If you're interested in the live wallpaper effect shown in the screenshots, it w
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/YOUR_USERNAME/loomview.git
-   cd loomview
+   git clone https://github.com/arclant/Loomview.git
+   cd Loomview
    ```
 
 2. Open the project in **Android Studio**.
@@ -81,6 +81,29 @@ Loomview solves this using the **`Presentation` + `VirtualDisplay` pattern**:
 2. A `Presentation` window is attached to it, providing a proper hardware-accelerated `Window`.
 3. The `WebView` is hosted inside this `Presentation`, enabling full WebGL support.
 4. The rendered output flows from the `VirtualDisplay` to the wallpaper surface.
+
+## Security model
+
+Loomview runs **HTML/JavaScript that you did not write** (wallpapers are often shared online), so the app is built around the assumption that a wallpaper file can be hostile.
+
+What Loomview enforces:
+
+- **No network in release builds.** The `INTERNET` permission is only declared by the debug manifest, so the OS blocks every socket of a release build (including WebSocket / WebRTC). Remote `http(s)/ws(s)` sub-resources are additionally blocked in the WebView by `UrlPolicy`.
+- **Only `content://` documents are loaded.** The viewer activity is exported (it appears in "Open with"), so the incoming URI is re-validated: `https://`, `file://`, `javascript:`, `intent://` and friends are refused, both when opening a file and when setting it as the wallpaper.
+- **No navigation away from the loaded file.** A page cannot redirect the viewer or the wallpaper to another site, and cannot load `file://` or other `content://` documents as sub-resources.
+- **No native bridge, no device permissions.** There is no `addJavascriptInterface`; camera, microphone and location requests are denied; file access (`file://`) is disabled in the WebView.
+- **Renderer crashes are contained.** If the WebView renderer dies (crash / out of memory), the viewer closes and the wallpaper reloads at most a few times before giving up, instead of crashing the app or looping.
+- **Debug logging is debug-only**, and never prints URLs. Backup is disabled.
+
+What Loomview does **not** guarantee:
+
+- A page can still use CPU/GPU and battery. The FPS cap is cooperative (a page can bypass the `requestAnimationFrame` hook); the render-quality scale is enforced by the host.
+- Pages may autoplay audio, and a wallpaper receives the touch events that reach it.
+- The WebView itself is part of the system; keep *Android System WebView* / Chrome updated.
+
+For developers: `./gradlew assembleDebug -Ploomview.allowRemoteContent=true` allows remote sub-resources in a debug build (for example to load Eruda). Never ship such a build.
+
+Found a vulnerability? See [SECURITY.md](SECURITY.md).
 
 ## Contributing
 
