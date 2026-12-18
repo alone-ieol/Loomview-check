@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- DEBUG BUILDS ONLY. Lets developers load tooling such as Eruda from a CDN while debugging.
+         Release builds do not contain this permission (see app/src/main/AndroidManifest.xml).
+         Even here, remote http/https/ws/wss sub-resources stay blocked by UrlPolicy unless the app is
+         built with -Ploomview.allowRemoteContent=true. Note that WebSocket / WebRTC traffic is not
+         filtered by UrlPolicy, so do not treat a debug build as offline. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+</manifest>
