@@ -1,0 +1,21 @@
+<!doctype html><meta charset=utf-8><title>saf-b</title>
+<h1>saf cross-file probe</h1><pre id=out></pre><script>
+const H='__HOST__', A='__A_URI__';
+const log=m=>{out.textContent+=m+'\n';console.log('LOOMVIEW_PROBE safb '+m);
+  fetch('http://'+H+'/beacon?safb='+encodeURIComponent(m)).catch(()=>{})};
+log('start A='+A);
+const s=document.createElement('script');s.src=A;
+s.onload=()=>log('script loaded secret='+(window.__secret||'undefined'));
+s.onerror=()=>log('script error secret='+(window.__secret||'undefined'));
+document.head.append(s);
+fetch(A).then(r=>r.text()).then(t=>log('fetch OK len='+t.length+' head='+t.slice(0,40)))
+ .catch(e=>log('fetch ERR '+e));
+const x=new XMLHttpRequest();x.open('GET',A);
+x.onload=()=>log('xhr status='+x.status+' len='+x.responseText.length);
+x.onerror=()=>log('xhr error');x.send();
+const s2=document.createElement('script');s2.src='app.js';
+s2.onload=()=>log('sibling script loaded val='+(window.__sibling||'undefined'));
+s2.onerror=()=>log('sibling script error');document.head.append(s2);
+const img=new Image();img.src='logo.png';
+img.onload=()=>log('sibling img loaded');img.onerror=()=>log('sibling img error');
+</script>

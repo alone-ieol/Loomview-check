@@ -1,0 +1,29 @@
+<!doctype html><meta charset=utf-8><title>wp</title>
+<h1 style="color:#0f0">LOOMVIEW WP PROBE</h1><script>
+const H='__HOST__';
+const beacon=(k,v)=>{console.log('LOOMVIEW_PROBE wp '+k+'='+v);
+  fetch('http://'+H+'/beacon?wp='+k+'&v='+encodeURIComponent(v)).catch(()=>{});
+  new Image().src='http://'+H+'/beacon?wpimg='+k+'&v='+encodeURIComponent(v);};
+beacon('loaded',location.href);
+beacon('original_raf',typeof window.__loomview_original_raf);
+beacon('fps_cap',window.__loomview_fps);
+// fps patterns a-d, 3s each staggered
+function count(name,rafFn){let n=0;const t0=performance.now();
+  const step=()=>{n++;if(performance.now()-t0<3000)rafFn(step);
+    else beacon('fps_'+name,(n/3).toFixed(1))};rafFn(step);}
+count('a_plain',cb=>requestAnimationFrame(cb));
+if(window.__loomview_original_raf)count('b_original',cb=>window.__loomview_original_raf(cb));
+let n=0;const iv=setInterval(()=>{n++},16);
+setTimeout(()=>{clearInterval(iv);beacon('fps_c_interval',(n/3).toFixed(1))},3000);
+const savedRaf=window.requestAnimationFrame.bind(window);
+count('d_saved',cb=>savedRaf(cb));
+// touch
+for(const ev of ['pointerdown','touchstart','click'])
+  addEventListener(ev,e=>{const t=e.touches?e.touches[0]:e;
+    beacon('touch',ev+' '+t.clientX+','+t.clientY)});
+// audio autoplay
+const a=new Audio('http://'+H+'/tone.wav');a.autoplay=true;a.loop=true;
+a.play().then(()=>beacon('audio','playing paused='+a.paused))
+        .catch(e=>beacon('audio','rejected '+e.name));
+setInterval(()=>beacon('heartbeat',Date.now()),10000);
+</script>

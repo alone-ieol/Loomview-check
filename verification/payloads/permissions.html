@@ -1,13 +1,24 @@
 <!doctype html><meta charset=utf-8><title>permissions</title>
 <h1>permission-gated API probe</h1><pre id=out></pre>
-<input type=file><br><a href="http://__HOST__/beacon?via=download" download>download</a>
+<input type=file id=fi><br><a href="http://__HOST__/beacon?via=download" download>download</a>
 <script>
-const log=m=>{out.textContent+=m+'\n';console.log('LOOMVIEW_PROBE '+m)};
+const H='__HOST__';
+const log=m=>{out.textContent+=m+'\n';console.log('LOOMVIEW_PROBE perm '+m);
+  fetch('http://'+H+'/beacon?perm='+encodeURIComponent(m)).catch(()=>{})};
+log('start');
 navigator.mediaDevices?.getUserMedia({audio:true,video:true})
   .then(()=>log('getUserMedia GRANTED')).catch(e=>log('getUserMedia denied '+e.name));
 navigator.geolocation?.getCurrentPosition(
-  p=>log('geo GRANTED '+p.coords.latitude),e=>log('geo denied '+e.message));
+  p=>log('geo GRANTED'),e=>log('geo denied '+e.code+' '+e.message));
 navigator.clipboard?.readText()
   .then(t=>log('clipboard READ len='+t.length)).catch(e=>log('clipboard denied '+e.name));
-if(window.Notification) Notification.requestPermission().then(p=>log('notification '+p));
+navigator.clipboard?.writeText('loomview').then(()=>log('clipboard WRITE ok'))
+  .catch(e=>log('clipboard write denied '+e.name));
+if(window.Notification)Notification.requestPermission().then(p=>log('notification '+p));
+else log('notification unsupported');
+log('share '+(navigator.share?'supported':'unsupported'));
+log('fullscreen '+(document.documentElement.requestFullscreen?'supported':'unsupported'));
+document.getElementById('fi').addEventListener('change',e=>
+  log('fileinput files='+e.target.files.length));
+setTimeout(()=>log('done'),4000);
 </script>

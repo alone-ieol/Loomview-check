@@ -1,8 +1,11 @@
 <!doctype html><meta charset=utf-8><title>crash</title>
 <h1>renderer crash probe</h1><script>
+const H='__HOST__';const keep=[];let n=0;
 console.log('LOOMVIEW_PROBE crash start');
-const keep=[];let n=0;
-const t=setInterval(()=>{try{keep.push(new Uint8Array(64*1024*1024).fill(1));n++;
-console.log('LOOMVIEW_PROBE crash allocated MB='+(n*64));}catch(e){
-console.log('LOOMVIEW_PROBE crash alloc error '+e);clearInterval(t);}},200);
+const t=setInterval(()=>{try{keep.push(new Uint8Array(32*1024*1024).fill(1));n++;
+  console.log('LOOMVIEW_PROBE crash allocMB='+(n*32));
+  navigator.sendBeacon('http://'+H+'/beacon?crash=alloc'+(n*32));
+ }catch(e){console.log('LOOMVIEW_PROBE crash error '+e);clearInterval(t)}},200);
+for(let i=0;i<32;i++){const c=document.createElement('canvas');
+  const gl=c.getContext('webgl');console.log('LOOMVIEW_PROBE webgl ctx '+i+' '+(!!gl));}
 </script>
