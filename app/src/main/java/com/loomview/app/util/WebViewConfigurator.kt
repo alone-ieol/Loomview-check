@@ -1,10 +1,115 @@
 package com.loomview.app.util
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.net.Uri
+import android.util.Log
+import android.webkit.ConsoleMessage
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.loomview.app.BuildConfig
+import java.io.ByteArrayInputStream
+
+private const val TAG = "LoomviewWebView"
+
+/** Logs only in debug builds, and never logs URLs (content:// URIs carry file names / document ids). */
+private fun debugLog(message: String) {
+    if (BuildConfig.DEBUG) Log.d(TAG, message)
+}
+
+/**
+ * WebViewClient shared by the Viewer and the wallpaper engine.
+ *
+ * It enforces [UrlPolicy] (navigation + sub-resources), and recovers from renderer crashes instead of
+ * letting an untrusted page take the whole app / wallpaper service down.
+ *
+ * Use [loadLoomviewDocument] to load the HTML file so that [documentUrl] is kept in sync.
+ */
+class LoomviewWebViewClient(
+    private val onPageFinishedHook: ((WebView) -> Unit)? = null,
+    private val onRendererGone: ((WebView, Boolean) -> Unit)? = null,
+) : WebViewClient() {
+
+    /** The document currently allowed to be shown. Read from the IO thread in shouldInterceptRequest. */
+    @Volatile
+    var documentUrl: String? = null
+
+    override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        debugLog("onPageStarted")
+    }
+
+    override fun onPageFinished(view: WebView, url: String) {
+        debugLog("onPageFinished")
+        onPageFinishedHook?.invoke(view)
+    }
+
+    override fun onReceivedError(
+        view: WebView,
+        request: WebResourceRequest,
+        error: WebResourceError,
+    ) {
+        debugLog("onReceivedError: code=${error.errorCode} mainFrame=${request.isForMainFrame}")
+    }
+
+    /**
+     * Blocks top-level navigation away from the loaded document (no URL bar => spoofing risk).
+     * This callback also fires for iframe navigations; those are treated like sub-resources so that
+     * legitimate local patterns (data:/about:srcdoc iframes) keep working while remote or file://
+     * frames are refused.
+     */
+    override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+        val url = request.url.toString()
+        val allowed = if (request.isForMainFrame) {
+            UrlPolicy.isAllowedNavigation(url, documentUrl)
+        } else {
+            UrlPolicy.isAllowedSubresource(url, documentUrl)
+        }
+        if (!allowed) debugLog("blocked navigation: scheme=${request.url.scheme} mainFrame=${request.isForMainFrame}")
+        return !allowed
+    }
+
+    /**
+     * Blocks sub-resource requests that UrlPolicy does not allow. The main frame is never touched here:
+     * its source was already validated by [loadLoomviewDocument], and a false mismatch (URI encoding
+     * differences) must not be able to blank the page.
+     */
+    override fun shouldInterceptRequest(
+        view: WebView,
+        request: WebResourceRequest,
+    ): WebResourceResponse? {
+        if (request.isForMainFrame) return null
+        if (UrlPolicy.isAllowedSubresource(request.url.toString(), documentUrl)) return null
+        debugLog("blocked subresource: scheme=${request.url.scheme}")
+        return WebResourceResponse(
+            "text/plain",
+            "utf-8",
+            403,
+            "Blocked",
+            emptyMap(),
+            ByteArrayInputStream(ByteArray(0)),
+        )
+    }
+
+    /**
+     * Returning true means the app handles the crash itself; per the WebView contract the callback must
+     * then destroy this WebView. Callers (Viewer / wallpaper engine) do that in [onRendererGone].
+     * Without a handler we return false, i.e. the platform's default behaviour.
+     */
+    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+        Log.e(TAG, "renderer process gone (crashed=${detail.didCrash()})")
+        val handler = onRendererGone ?: return false
+        handler(view, detail.didCrash())
+        return true
+    }
+}
 
 /**
  * Viewer 與 Wallpaper 共用的 WebView 基礎設定。
@@ -13,23 +118,36 @@ import android.webkit.WebViewClient
  * 不針對任何特定 HTML 的格式或依賴做開關判斷。任何 .html 檔案，
  * 不管是純靜態頁面還是使用 WebGL/Canvas 的動態內容，套用的都是同一套設定。
  *
- * allowFileAccess / DOM storage 開啟的理由：
- * 這是為了讓「HTML 引用同資料夾下的其他資源檔（圖片、JS、CSS）」這種常見情境也能正常運作 ——
- * 不是所有使用者的 HTML 都會是像某些匯出工具那樣的 all-in-one 自包含檔案。
- * App 不應該假設輸入內容的結構，因此保留完整能力，交給 HTML 自己決定要不要用。
+ * SECURITY NOTE (changes from the original version):
+ *  - allowFileAccess = false. Documents are only ever loaded from content:// (UrlPolicy), so the
+ *    file:// stack is not needed, and keeping it enabled let a page browse the app's private directory.
+ *  - allowContentAccess stays true because the main document itself is a content:// URI; turning it off
+ *    may stop the document from loading at all. Cross-document access is restricted via UrlPolicy
+ *    instead (navigation + sub-resource filtering).
+ *  - Mixed content is never allowed, camera/microphone/geolocation requests are explicitly denied.
  */
 @SuppressLint("SetJavaScriptEnabled")
-fun WebView.applyLoomviewBaseSettings(isWallpaperMode: Boolean) {
+@Suppress("DEPRECATION")
+fun WebView.applyLoomviewBaseSettings(
+    isWallpaperMode: Boolean,
+    onPageFinished: ((WebView) -> Unit)? = null,
+    onRendererGone: ((WebView, Boolean) -> Unit)? = null,
+) {
     settings.apply {
         javaScriptEnabled = true
         domStorageEnabled = true
-        allowFileAccess = true
+        allowFileAccess = false
         allowContentAccess = true
+        allowFileAccessFromFileURLs = false
+        allowUniversalAccessFromFileURLs = false
+        setGeolocationEnabled(false)
         loadWithOverviewMode = true
         useWideViewPort = true
+        // Product decision kept as-is: wallpapers with media need autoplay. Note this also lets a page
+        // start audio without a gesture; revisit if audible autoplay becomes a concern.
         mediaPlaybackRequiresUserGesture = false
         cacheMode = WebSettings.LOAD_DEFAULT
-        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
     }
 
     // 【已解決】先前懷疑的 GPU 合成崩潰（AdrenoVK-0 "Shader compilation failed"）
@@ -54,54 +172,52 @@ fun WebView.applyLoomviewBaseSettings(isWallpaperMode: Boolean) {
         setBackgroundColor(android.graphics.Color.BLACK)
     }
 
-    webViewClient = object : WebViewClient() {
-        // 除錯輔助：把 WebView 的載入生命週期印到 Logcat，
-        // 用來確認 loadUrl 是否真的觸發、content:// URI 是否真的能被讀取，
-        // 這是容器層級的通用診斷，不解析、不干涉內容本身。
-        override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-            android.util.Log.d("LoomviewWebView", "onPageStarted: $url")
-        }
-
-        override fun onPageFinished(view: WebView, url: String) {
-            android.util.Log.d("LoomviewWebView", "onPageFinished: $url")
-        }
-
-        override fun onReceivedError(
-            view: WebView,
-            request: android.webkit.WebResourceRequest,
-            error: android.webkit.WebResourceError,
-        ) {
-            android.util.Log.e(
-                "LoomviewWebView",
-                "onReceivedError: url=${request.url} code=${error.errorCode} desc=${error.description}",
-            )
-        }
-
-        override fun shouldOverrideUrlLoading(
-            view: WebView,
-            request: android.webkit.WebResourceRequest,
-        ): Boolean {
-            android.util.Log.d("LoomviewWebView", "shouldOverrideUrlLoading: ${request.url}")
-            return false
-        }
-    }
+    webViewClient = LoomviewWebViewClient(
+        onPageFinishedHook = onPageFinished,
+        onRendererGone = onRendererGone,
+    )
     webChromeClient = object : WebChromeClient() {
         // 把 HTML 內部的 console.log/warn/error 轉發到 Logcat（tag: LoomviewWebConsole）。
-        // 這純粹是除錯輔助 —— 對任何 HTML 內容都適用，不解析、不干涉訊息內容本身，
-        // 方便在「畫面沒有正確渲染」時透過 adb logcat 觀察該 HTML 是否丟出了例外
-        // （例如 WebGL context 取得失敗、shader 編譯錯誤等）。
-        override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
-            android.util.Log.d(
-                "LoomviewWebConsole",
-                "${message.message()} [${message.sourceId()}:${message.lineNumber()}]",
-            )
+        // Debug builds only: page output can contain anything the page (or user data it shows) prints.
+        override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+            if (BuildConfig.DEBUG) {
+                Log.d(
+                    "LoomviewWebConsole",
+                    "${message.message()} [${message.sourceId()}:${message.lineNumber()}]",
+                )
+            }
             return true
         }
 
-        override fun getDefaultVideoPoster(): android.graphics.Bitmap? {
+        // Explicit deny (this is also the default when the app lacks the Android permission, but an
+        // explicit refusal keeps it that way if camera/mic permissions are ever added to the manifest).
+        override fun onPermissionRequest(request: PermissionRequest) {
+            request.deny()
+        }
+
+        override fun onGeolocationPermissionsShowPrompt(
+            origin: String,
+            callback: GeolocationPermissions.Callback,
+        ) {
+            callback.invoke(origin, false, false)
+        }
+
+        override fun getDefaultVideoPoster(): Bitmap? {
             // Android WebView 預設會為沒有 poster 屬性的 <video> 標籤顯示一個巨大的播放按鈕（白色三角形）。
             // 為了避免在桌布預覽或載入期間出現這個巨大三角形，我們回傳一個 1x1 的透明 Bitmap 來隱藏它。
-            return android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
+            return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         }
     }
+}
+
+/**
+ * Loads [uri] as the document of this WebView, after checking it against [UrlPolicy.isAllowedSource].
+ * Returns false (and loads nothing) for anything that is not a content:// URI.
+ */
+fun WebView.loadLoomviewDocument(uri: Uri): Boolean {
+    if (!UrlPolicy.isAllowedSource(uri)) return false
+    val url = uri.toString()
+    (webViewClient as? LoomviewWebViewClient)?.documentUrl = url
+    loadUrl(url)
+    return true
 }
