@@ -34,12 +34,26 @@ class Handler(BaseHTTPRequestHandler):
         self._log()
         name = self.path.split("?")[0].lstrip("/") or "external.html"
         target = PAYLOADS / name
-        if target.suffix == ".html" and target.is_file():
+        if target.suffix in (".html", ".js", ".txt") and target.is_file():
             body = target.read_text().replace("__HOST__", self.headers.get("Host", ""))
             data = body.encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Access-Control-Allow-Origin", "*")
+            self.end_headers()
+            self.wfile.write(data)
+        elif name == "tone.wav":
+            import io, math, struct, wave
+            buf = io.BytesIO()
+            with wave.open(buf, "wb") as w:
+                w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
+                frames = b"".join(struct.pack("<h", int(8000 * math.sin(i / 8)))
+                                   for i in range(8000 * 3))
+                w.writeframes(frames)
+            data = buf.getvalue()
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
         elif name.startswith("beacon"):
