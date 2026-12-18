@@ -10,6 +10,7 @@ import android.hardware.display.VirtualDisplay
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -17,7 +18,9 @@ import android.view.ViewGroup
 import android.webkit.WebView
 import com.loomview.app.data.datastore.RenderQuality
 import com.loomview.app.data.datastore.SettingsDataStore
+import com.loomview.app.util.UrlPolicy
 import com.loomview.app.util.applyLoomviewBaseSettings
+import com.loomview.app.util.loadLoomviewDocument
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +45,15 @@ class LoomviewLiveWallpaper : WallpaperService() {
 
     @Inject
     lateinit var settingsDataStore: SettingsDataStore
+
+    private companion object {
+        /**
+         * If the renderer dies more than MAX_RENDERER_FAILURES times within RENDERER_FAILURE_WINDOW_MS,
+         * the page is not reloaded again: a wallpaper that crashes on load must not become a crash loop.
+         */
+        const val MAX_RENDERER_FAILURES = 3
+        const val RENDERER_FAILURE_WINDOW_MS = 60_000L
+    }
 
     override fun onCreateEngine(): Engine = LoomviewEngine()
 
@@ -115,23 +127,19 @@ class LoomviewLiveWallpaper : WallpaperService() {
             val batteryFilter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
             this@LoomviewLiveWallpaper.registerReceiver(batteryReceiver, batteryFilter)
 
-            webView = WebView(this@LoomviewLiveWallpaper).apply {
-                // isWallpaperMode = true：容器不轉發輸入事件，僅此而已 —— 不做任何內容假設。
-                applyLoomviewBaseSettings(isWallpaperMode = true)
-                webViewClient = object : android.webkit.WebViewClient() {
-                    override fun onPageFinished(view: WebView, url: String) {
-                        applyFpsCapToWebView()
-                    }
-                }
-            }
+            webView = createWebView()
 
             // 監聽目前選定的桌布 Uri；使用者之後換了另一份 HTML 檔案時，
             // 桌布會即時跟著更新，不需要重新套用桌布。
             engineScope.launch {
                 settingsDataStore.wallpaperUri.collectLatest { uriString ->
                     if (uriString != null && uriString != currentUriString) {
+                        val uri = Uri.parse(uriString)
+                        // SECURITY: only content:// documents may become the wallpaper. This also refuses
+                        // a non-content value that an older version may have stored in DataStore.
+                        if (!UrlPolicy.isAllowedSource(uri)) return@collectLatest
                         currentUriString = uriString
-                        webView?.loadUrl(uriString)
+                        webView?.loadLoomviewDocument(uri)
                     }
                 }
             }
@@ -161,6 +169,49 @@ class LoomviewLiveWallpaper : WallpaperService() {
                     applySurfaceFrameRate()
                 }
             }
+        }
+
+        private val rendererFailureTimes = mutableListOf<Long>()
+
+        private fun createWebView(): WebView = WebView(this@LoomviewLiveWallpaper).apply {
+            // isWallpaperMode = true：容器不轉發輸入事件，僅此而已 —— 不做任何內容假設。
+            applyLoomviewBaseSettings(
+                isWallpaperMode = true,
+                onPageFinished = { applyFpsCapToWebView() },
+                onRendererGone = { _, crashed -> handleRendererGone(crashed) },
+            )
+        }
+
+        /**
+         * The renderer process died (crash, or killed for using too much memory — an untrusted page can
+         * cause either). Tear the dead WebView down (required by the WebView contract once the client
+         * returned true), then rebuild it and reload the wallpaper — unless this keeps happening, in
+         * which case the page is left unloaded instead of crash-looping the wallpaper service.
+         */
+        private fun handleRendererGone(@Suppress("UNUSED_PARAMETER") crashed: Boolean) {
+            val now = SystemClock.elapsedRealtime()
+            rendererFailureTimes.removeAll { now - it > RENDERER_FAILURE_WINDOW_MS }
+            rendererFailureTimes.add(now)
+
+            // Detach the dead WebView from the presentation window before destroying it.
+            releaseVirtualDisplay()
+            webView?.let { dead ->
+                (dead.parent as? ViewGroup)?.removeView(dead)
+                dead.destroy()
+            }
+            webView = null
+
+            if (rendererFailureTimes.size > MAX_RENDERER_FAILURES) return
+
+            val fresh = createWebView()
+            webView = fresh
+            currentUriString?.let { fresh.loadLoomviewDocument(Uri.parse(it)) }
+
+            // Force the VirtualDisplay / Presentation to be rebuilt around the new WebView.
+            lastRenderWidth = 0
+            lastRenderHeight = 0
+            updateWebViewScale()
+            updateRenderingState()
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
