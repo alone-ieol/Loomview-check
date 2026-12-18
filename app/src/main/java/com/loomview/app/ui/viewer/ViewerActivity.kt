@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
@@ -22,7 +23,10 @@ import com.loomview.app.data.datastore.AppLanguage
 import com.loomview.app.data.datastore.AppTheme
 import com.loomview.app.data.datastore.SettingsDataStore
 import com.loomview.app.ui.theme.LoomviewTheme
+import com.loomview.app.R
+import com.loomview.app.util.UrlPolicy
 import com.loomview.app.util.applyLoomviewBaseSettings
+import com.loomview.app.util.loadLoomviewDocument
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -59,6 +63,11 @@ class ViewerActivity : ComponentActivity() {
     private lateinit var webView: WebView
     private var loadedUriString: String? = null
 
+    /** Set once the WebView has been destroyed (renderer crash or onDestroy); it must not be touched after. */
+    private var webViewDestroyed = false
+
+    private fun webViewUsable(): Boolean = ::webView.isInitialized && !webViewDestroyed
+
     @Inject
     lateinit var settingsDataStore: SettingsDataStore
 
@@ -71,7 +80,10 @@ class ViewerActivity : ComponentActivity() {
         var toolbarVisibleState by mutableStateOf(true)
 
         webView = WebView(this).apply {
-            applyLoomviewBaseSettings(isWallpaperMode = false)
+            applyLoomviewBaseSettings(
+                isWallpaperMode = false,
+                onRendererGone = { _, _ -> handleRendererGone() },
+            )
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -87,7 +99,7 @@ class ViewerActivity : ComponentActivity() {
                     if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                         toolbarVisibleState = true
                     }
-                    return webView.dispatchTouchEvent(ev)
+                    return webViewUsable() && webView.dispatchTouchEvent(ev)
                 }
                 // 工具列顯示中：交還標準分派流程，讓使用者能點擊工具列按鈕，
                 // 或點擊工具列以外的區域讓事件穿透到 WebView（標準 ViewGroup 行為）。
@@ -130,7 +142,7 @@ class ViewerActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val currentUri = viewModel.state.value.uri
-                if (currentUri != null) {
+                if (currentUri != null && webViewUsable()) {
                     // 隱藏 Compose UI（三個點等），確保截圖時只拍到純淨的 HTML/WebGL 畫面
                     overlayComposeView.visibility = android.view.View.INVISIBLE
                     // 給 UI 一點時間套用隱藏狀態
@@ -159,24 +171,41 @@ class ViewerActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::webView.isInitialized) webView.onResume()
+        if (webViewUsable()) webView.onResume()
     }
 
     override fun onPause() {
         super.onPause()
-        if (::webView.isInitialized) webView.onPause()
+        if (webViewUsable()) webView.onPause()
     }
 
     override fun onRestart() {
         super.onRestart()
         // 當使用者從設定桌布畫面或其他 App 返回時，強制重新載入。
         // 這能確保背景被系統回收的 WebGL Context 或資源能被正常恢復，避免畫面卡在載入狀態。
-        if (::webView.isInitialized) webView.reload()
+        if (webViewUsable()) webView.reload()
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        if (::webView.isInitialized) webView.destroy()
+        if (webViewUsable()) {
+            webViewDestroyed = true
+            webView.destroy()
+        }
+    }
+
+    /**
+     * The renderer process died (crash, or killed for using too much memory — an untrusted page can
+     * cause either). The WebView is unusable at this point and, because the client returned true from
+     * onRenderProcessGone, we are required to destroy it ourselves. Close the viewer instead of crashing.
+     */
+    private fun handleRendererGone() {
+        if (webViewDestroyed) return
+        webViewDestroyed = true
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.destroy()
+        Toast.makeText(this, R.string.error_renderer_crashed, Toast.LENGTH_LONG).show()
+        finish()
     }
 
     /**
@@ -184,10 +213,23 @@ class ViewerActivity : ComponentActivity() {
      * 同一個 content:// Uri（會導致底層 provider 讀取 session 被重複消耗）。
      */
     private fun handleIncomingIntent(intent: Intent) {
+        if (webViewDestroyed) return
+
         val uri: Uri? = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> intent.parcelableExtraCompat(Intent.EXTRA_STREAM)
             else -> intent.data ?: intent.parcelableExtraCompat(EXTRA_HTML_URI)
+        }
+
+        // SECURITY: this activity is exported, so *explicit* intents from any app reach it and the
+        // manifest intent filters do not protect us. Only content:// documents are ever loaded
+        // (see UrlPolicy); https://, file://, javascript:, intent:// ... are refused. Validation happens
+        // before anything is recorded in the database or handed to the WebView.
+        if (uri != null && !UrlPolicy.isAllowedSource(uri)) {
+            Toast.makeText(this, R.string.error_unsupported_source, Toast.LENGTH_SHORT).show()
+            // Nothing legitimate is open yet -> close; otherwise keep showing the current document.
+            if (loadedUriString == null) finish()
+            return
         }
 
         val grantedPersistable =
@@ -196,7 +238,7 @@ class ViewerActivity : ComponentActivity() {
         uri?.let { resolvedUri ->
             viewModel.loadFile(resolvedUri, grantedPersistable)
             if (resolvedUri.toString() != loadedUriString) {
-                webView.loadUrl(resolvedUri.toString())
+                webView.loadLoomviewDocument(resolvedUri)
                 loadedUriString = resolvedUri.toString()
             }
         }
