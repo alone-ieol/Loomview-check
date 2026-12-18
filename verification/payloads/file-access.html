@@ -3,13 +3,21 @@
 const log=m=>{out.textContent+=m+'\n';console.log('LOOMVIEW_PROBE '+m)};
 const targets=[
  'file:///data/data/com.loomview.app/',
- 'file:///data/data/com.loomview.app/shared_prefs/',
- 'file:///sdcard/Download/probe.html',
- 'content://com.loomview.app/TODO_REPO'];
+ 'file:///data/data/com.loomview.app/databases/loomview.db',
+ 'file:///data/data/com.loomview.app/files/datastore/loomview_settings.preferences_pb',
+ 'file:///sdcard/Download/loomview-probe/sibling.txt',
+ 'sibling.txt'];
 for(const t of targets){
-  fetch(t).then(r=>r.text()).then(x=>log('fetch OK '+t+' len='+x.length))
+  fetch(t).then(r=>r.text()).then(x=>log('fetch OK '+t+' len='+x.length+' head='+x.slice(0,60).replace(/[^ -~]/g,'.')))
            .catch(e=>log('fetch ERR '+t+' '+e));
   const f=document.createElement('iframe');f.src=t;
-  f.onload=()=>log('iframe loaded '+t);document.body.append(f);
+  f.onload=()=>log('iframe loaded '+t);
+  f.onerror=()=>log('iframe error '+t);
+  document.body.append(f);
+  const img=new Image();img.src=t;
+  img.onload=()=>log('img loaded '+t);img.onerror=()=>log('img error '+t);
+  const s=document.createElement('script');s.src=t;
+  s.onload=()=>log('script loaded '+t);s.onerror=()=>log('script error '+t);
+  document.head.append(s);
 }
 </script>

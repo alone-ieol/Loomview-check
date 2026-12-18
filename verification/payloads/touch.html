@@ -1,0 +1,9 @@
+<!doctype html><meta charset=utf-8><title>touch</title>
+<h1>touch probe</h1><script>
+const log=m=>{console.log('LOOMVIEW_PROBE touch '+m);
+fetch('http://__HOST__/beacon?via=touch&'+encodeURIComponent(m)).catch(()=>{})};
+log('loaded');
+for(const ev of ['touchstart','touchmove','click','mousedown'])
+  addEventListener(ev,e=>{const t=e.touches?e.touches[0]:e;
+    log(ev+' '+t.clientX+','+t.clientY)});
+</script>
