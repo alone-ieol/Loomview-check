@@ -77,4 +77,8 @@
     <string name="btn_set_wallpaper">Set Wallpaper</string>
     <string name="btn_close">Close</string>
     <string name="btn_confirm_apply">Apply</string>
+
+    <!-- Errors -->
+    <string name="error_unsupported_source">Only local HTML files can be opened.</string>
+    <string name="error_renderer_crashed">The page stopped working and was closed.</string>
 </resources>
