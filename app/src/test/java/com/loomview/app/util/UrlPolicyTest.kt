@@ -1,0 +1,98 @@
+package com.loomview.app.util
+
+import com.loomview.app.BuildConfig
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Pure-JVM tests for the string-based parts of [UrlPolicy] (no android.net.Uri needed). */
+class UrlPolicyTest {
+
+    private val doc =
+        "content://com.android.externalstorage.documents/document/primary%3ADownload%2Fwallpaper.html"
+
+    @Test
+    fun source_mustBeContentWithAuthority() {
+        assertTrue(UrlPolicy.isAllowedSource("content", "com.android.providers.downloads.documents"))
+        assertTrue(UrlPolicy.isAllowedSource("CONTENT", "provider"))
+
+        assertFalse(UrlPolicy.isAllowedSource("https", "example.com"))
+        assertFalse(UrlPolicy.isAllowedSource("http", "example.com"))
+        assertFalse(UrlPolicy.isAllowedSource("file", ""))
+        assertFalse(UrlPolicy.isAllowedSource("javascript", null))
+        assertFalse(UrlPolicy.isAllowedSource("intent", "scan"))
+        assertFalse(UrlPolicy.isAllowedSource("content", null))
+        assertFalse(UrlPolicy.isAllowedSource("content", ""))
+        assertFalse(UrlPolicy.isAllowedSource(null, "provider"))
+    }
+
+    @Test
+    fun navigation_onlyToSelfOrAboutBlank() {
+        assertTrue(UrlPolicy.isAllowedNavigation(doc, doc))
+        assertTrue(UrlPolicy.isAllowedNavigation("$doc#section", doc))
+        assertTrue(UrlPolicy.isAllowedNavigation("$doc?x=1", doc))
+        assertTrue(UrlPolicy.isAllowedNavigation("about:blank", doc))
+        assertTrue(UrlPolicy.isAllowedNavigation("about:srcdoc", doc))
+        assertTrue(UrlPolicy.isAllowedNavigation("about:blank", null))
+
+        assertFalse(UrlPolicy.isAllowedNavigation("https://example.com/", doc))
+        assertFalse(UrlPolicy.isAllowedNavigation("file:///data/data/com.loomview.app/", doc))
+        assertFalse(UrlPolicy.isAllowedNavigation("javascript:alert(1)", doc))
+        assertFalse(UrlPolicy.isAllowedNavigation("content://other.provider/document/1", doc))
+        // Nothing loaded yet -> nothing but about:blank is allowed.
+        assertFalse(UrlPolicy.isAllowedNavigation(doc, null))
+    }
+
+    @Test
+    fun navigation_toleratesEquivalentPercentEncoding() {
+        val decoded = "content://com.android.externalstorage.documents/document/primary:Download/wallpaper.html"
+        assertTrue(UrlPolicy.isAllowedNavigation(decoded, doc))
+    }
+
+    @Test
+    fun subresource_localSchemesAlwaysAllowed_otherSchemesBlocked() {
+        assertTrue(UrlPolicy.isAllowedSubresource("data:text/plain;base64,AAAA", doc))
+        assertTrue(UrlPolicy.isAllowedSubresource("blob:null/0000", doc))
+        assertTrue(UrlPolicy.isAllowedSubresource("about:blank", doc))
+
+        assertFalse(UrlPolicy.isAllowedSubresource("file:///data/data/com.loomview.app/databases/loomview.db", doc))
+        assertFalse(UrlPolicy.isAllowedSubresource("ftp://example.com/x", doc))
+        assertFalse(UrlPolicy.isAllowedSubresource("intent://scan/#Intent;end", doc))
+        assertFalse(UrlPolicy.isAllowedSubresource("javascript:alert(1)", doc))
+        assertFalse(UrlPolicy.isAllowedSubresource("not a url", doc))
+    }
+
+    @Test
+    fun subresource_contentOnlyForTheLoadedDocument() {
+        assertTrue(UrlPolicy.isAllowedSubresource(doc, doc))
+        assertFalse(UrlPolicy.isAllowedSubresource("content://other.provider/document/1", doc))
+        assertFalse(UrlPolicy.isAllowedSubresource(doc, null))
+    }
+
+    @Test
+    fun subresource_remoteFollowsBuildFlag() {
+        // Defaults to false; only true when built with -Ploomview.allowRemoteContent=true.
+        for (url in listOf("http://example.com/a.js", "https://example.com/a.js", "ws://example.com/", "wss://example.com/")) {
+            assertEquals(BuildConfig.ALLOW_REMOTE_CONTENT, UrlPolicy.isAllowedSubresource(url, doc))
+        }
+    }
+
+    @Test
+    fun schemeOf_parsesAndRejects() {
+        assertEquals("https", UrlPolicy.schemeOf("HTTPS://example.com"))
+        assertEquals("content", UrlPolicy.schemeOf("content://a/b"))
+        assertEquals("javascript", UrlPolicy.schemeOf("javascript:alert(1)"))
+        assertNull(UrlPolicy.schemeOf("no-scheme-here"))
+        assertNull(UrlPolicy.schemeOf(":oops"))
+        assertNull(UrlPolicy.schemeOf("1http://x"))
+        assertNull(UrlPolicy.schemeOf("ht tp://x"))
+    }
+
+    @Test
+    fun normalize_survivesMalformedPercentEncoding() {
+        // Must not throw; falls back to the raw string.
+        assertEquals("content://a/b%zz", UrlPolicy.normalize("content://a/b%zz?q=1#f"))
+    }
+}
