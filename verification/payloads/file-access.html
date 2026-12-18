@@ -5,7 +5,8 @@ const targets=[
  'file:///data/data/com.loomview.app/',
  'file:///data/data/com.loomview.app/databases/loomview.db',
  'file:///data/data/com.loomview.app/files/datastore/loomview_settings.preferences_pb',
- 'file:///sdcard/Download/loomview-probe/sibling.txt',
+ 'file:///sdcard/Android/data/com.loomview.app/files/loomview-probe/sibling.txt',
+ 'file:///sdcard/Download/probe.html',
  'sibling.txt'];
 for(const t of targets){
   fetch(t).then(r=>r.text()).then(x=>log('fetch OK '+t+' len='+x.length+' head='+x.slice(0,60).replace(/[^ -~]/g,'.')))
