@@ -112,132 +112,61 @@ open_url "C2-fps" 8 "$PDIR/fps-audio-touch.html"
 open_url "C3-audio" 5 "$PDIR/audio.html"
 open_url "X-localhost-beacon" 4 "http://127.0.0.1:$PORT/external.html"
 
-# --- Round 2: SAF import, wallpaper automation (P0/P1/P5) ---
-tap_node() {  # tap_node <text-or-desc-substring>
-  adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || return 1
-  adb pull /sdcard/window_dump.xml "$OUT/window_dump.xml" >/dev/null 2>&1 || return 1
-  local xy
-  xy=$(python3 - "$OUT/window_dump.xml" "$1" <<'PYEOF'
-import re, sys
-xml = open(sys.argv[1], encoding="utf-8", errors="ignore").read()
-for m in re.finditer(r'(?:text|content-desc)="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
-    if sys.argv[2].lower() in m.group(1).lower():
-        print((int(m.group(2))+int(m.group(4)))//2, (int(m.group(3))+int(m.group(5)))//2)
-        break
-PYEOF
-)
-  [ -n "$xy" ] || return 1
-  echo "tap_node '$1' -> $xy" >> "$OUT/commands.txt"
-  adb shell input tap $xy >/dev/null 2>&1
+# --- Round 3: security-hardening patch verification (release focus) ---
+# content:// URI for a Download file via ExternalStorageProvider, with grant.
+content_uri() { echo "content://com.android.externalstorage.documents/document/primary%3ADownload%2F$1"; }
+open_content() { # $1 case $2 filename
+  adb shell am force-stop "$PKG" || true; sleep 1; adb logcat -c || true
+  adb shell "am start -n $PKG/.ui.viewer.ViewerActivity -a android.intent.action.VIEW -d '$(content_uri "$2")' -t text/html --grant-read-uri-permission" >>"$OUT/$1.stdout.txt" 2>&1 || true
+  sleep 6; capture "$1"
 }
+top_activity() { adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' || true; }
 
-saf_import() {  # saf_import <case> <filename>: BrowserActivity Import -> DocumentsUI
-  run_case "$1-open-browser" 3 monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
-  tap_node "Import" && sleep 3
-  capture "$1-picker"
-  tap_node "$2" || { tap_node "Download" && sleep 2 && tap_node "$2"; }
-  sleep 4
-  capture "$1-imported"
-}
-
-set_wallpaper_from_viewer() {  # assumes ViewerActivity showing target
-  adb shell input tap 540 1000 >/dev/null 2>&1; sleep 1  # show toolbar
-  tap_node "Menu" && sleep 2
-  capture "WP-menu"
-  tap_node "Set as Wallpaper" && sleep 2
-  capture "WP-sheet"
-  tap_node "Apply" && sleep 4
-  capture "WP-system-preview"
-  tap_node "Set wallpaper" || tap_node "Set" || tap_node "Apply"
-  sleep 2
-  tap_node "Home screen and lock screen" || tap_node "Home screen"
-  sleep 3
-  adb shell input keyevent 3 >/dev/null 2>&1; sleep 3
-  capture "WP-home"
-  adb shell dumpsys wallpaper > "$OUT/wallpaper.txt" 2>&1 || true
-}
-
-# P1: SAF cross-file (debug: read A uri from Room DB via run-as)
-saf_import "P1-saf-a" "secret-a.html"
-if [ "$BUILD" != "release" ]; then
-  adb exec-out run-as "$PKG" cat databases/loomview.db > "$OUT/P1-loomview.db" 2>/dev/null || true
-  A_URI=$(python3 - "$OUT/P1-loomview.db" <<'PYEOF'
-import sqlite3, sys
-try:
-    con = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
-    rows = con.execute("select uriString, displayName from html_files").fetchall()
-    print(rows, file=sys.stderr)
-    for uri, name in rows:
-        if "secret-a" in (name or ""):
-            print(uri); break
-except Exception as e:
-    print("err", e, file=sys.stderr)
-PYEOF
-)
-  echo "A_URI=$A_URI" >> "$OUT/commands.txt"
-  if [ -n "$A_URI" ]; then
-    sed -e "s/__HOST__/$HOST/g" -e "s|__A_URI__|$A_URI|g" \
-      verification/payloads/saf-b.html > /tmp/saf-b.html
-    adb push /tmp/saf-b.html /sdcard/Download/saf-b.html >> "$OUT/install.txt" 2>&1
-    saf_import "P1-saf-b" "saf-b.html"
-    sleep 3; capture "P1-saf-b-result"
-  fi
-fi
-
-# P5/A3: wallpaper from SAF-imported wp.html (all builds), then touch/audio/fps
-saf_import "P5-wp" "wp.html"
-set_wallpaper_from_viewer
-adb shell dumpsys audio > "$OUT/C3-dumpsys-audio.txt" 2>&1 || true
-adb shell input tap 540 1400 >/dev/null 2>&1; sleep 1
-adb shell input swipe 300 1400 800 1400 300 >/dev/null 2>&1; sleep 2
-capture "C4-home-touch"
-# lock screen touch
-adb shell input keyevent 26 >/dev/null 2>&1; sleep 2
-adb shell input keyevent 26 >/dev/null 2>&1; sleep 2
-adb shell input tap 540 1400 >/dev/null 2>&1; sleep 1
-capture "C4-lock-touch"
-adb shell input swipe 540 2000 540 800 300 >/dev/null 2>&1; sleep 2
-
-# A3 remote persistence: API26 cleartext wp via http, others https example
-if [ "$API" = "26" ]; then
-  open_url "A3-remote-wp" 4 "http://$HOST/wp.html"
-else
-  open_url "A3-remote-wp" 5 "https://example.com/"
-fi
-set_wallpaper_from_viewer
-echo "pre-reboot $(date +%s)" >> "$OUT/commands.txt"
-adb reboot >/dev/null 2>&1 || true
-adb wait-for-device >/dev/null 2>&1 || true
-for i in $(seq 1 40); do
-  [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ] && break
-  sleep 5
+# V2: explicit intents https/javascript/file -> Toast + close
+for spec in "V2-https https://example.com/" "V2-javascript javascript:alert(1)" "V2-file file:///data/data/$PKG/"; do
+  set -- $spec; open_url "$1" "$2" 3; top_activity > "$OUT/$1-top.txt"
 done
-adb shell input keyevent 82 >/dev/null 2>&1; sleep 2
-adb shell input keyevent 3 >/dev/null 2>&1; sleep 8
-capture "A3-after-reboot"
-adb shell dumpsys wallpaper > "$OUT/wallpaper-after-reboot.txt" 2>&1 || true
-echo "post-reboot $(date +%s)" >> "$OUT/commands.txt"
 
-# D4: delete SAF source of wp wallpaper, observe
-saf_import "D4-wp-again" "wp.html"
-set_wallpaper_from_viewer
-adb shell rm /sdcard/Download/wp.html >/dev/null 2>&1 || true
-adb shell input keyevent 3 >/dev/null 2>&1; sleep 5
-capture "D4-after-delete"
-adb shell pidof "$PKG" > "$OUT/D4-pid.txt" 2>&1 || true
+# V1/V3: SAF-style content document: display (regression) + network attempts.
+# Positive control is the debug build (INTERNET present); release must show
+# the page but produce zero server requests.
+sed "s/__HOST__/$HOST/g" verification/payloads/net-probe.html > /tmp/net-probe.html
+adb push /tmp/net-probe.html /sdcard/Download/net-probe.html >/dev/null
+open_content V1-net-probe net-probe.html
+top_activity > "$OUT/V1-top.txt"
 
-# C1: crash page as wallpaper, watch pid/restarts for ~60s
-saf_import "C1-crash-wp" "crash.html"
-adb shell pidof "$PKG" > "$OUT/C1-pid-before.txt" 2>&1 || true
-set_wallpaper_from_viewer
-for i in 1 2 3 4 5 6; do
-  sleep 10
-  echo "t=$((i*10)) pid=$(adb shell pidof "$PKG" 2>/dev/null)" >> "$OUT/C1-pid-watch.txt"
-done
-capture "C1-wallpaper-crash"
-adb logcat -b crash -d > "$OUT/C1-crash-buffer.txt" 2>/dev/null || true
-adb shell pidof "$PKG" > "$OUT/C1-pid-after.txt" 2>&1 || true
-adb shell dumpsys wallpaper > "$OUT/wallpaper-final.txt" 2>&1 || true
+# V5: SAF cross-file: B (content) tries to read A (content) via script/fetch
+A_URI="$(content_uri secret-a.html)"
+sed -e "s/__HOST__/$HOST/g" -e "s|__A_URI__|$A_URI|g" verification/payloads/saf-b.html > /tmp/saf-b.html
+adb push /tmp/saf-b.html /sdcard/Download/saf-b.html >/dev/null
+echo "A_URI=$A_URI" >> "$OUT/commands.txt"
+open_content V5-saf-cross saf-b.html
+
+# V4: crash page in Viewer: app must not die, viewer closes (renderer gone)
+adb shell pidof "$PKG" > "$OUT/V4-pid-before.txt" || true
+open_content V4-crash crash.html
+sleep 8; capture V4-crash-after
+adb shell pidof "$PKG" > "$OUT/V4-pid-after.txt" || true
+top_activity > "$OUT/V4-top.txt"
+adb logcat -b crash -d > "$OUT/V4-crash-buffer.txt" 2>&1 || true
+
+# V3b: wallpaper regression attempt: explicit BrowserActivity, Import, pick
+# wp.html, then Menu (top-right) -> Set as Wallpaper -> Apply -> system UI.
+adb shell am force-stop "$PKG" || true; sleep 1
+adb shell am start -n "$PKG/.ui.browser.BrowserActivity" >>"$OUT/V3b-open.stdout.txt" 2>&1 || true
+sleep 4; capture V3b-browser
+tap_node Import && sleep 3 && capture V3b-picker
+tap_node wp.html && sleep 5 && capture V3b-viewer
+SIZE=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | head -1); W=${SIZE%x*}; H=${SIZE#*x}
+echo "wm size $SIZE" >> "$OUT/commands.txt"
+tap_node Menu || adb shell input tap $((W-60)) 150
+sleep 2; capture V3b-menu
+tap_node "Set as Wallpaper" && sleep 2 && capture V3b-sheet
+tap_node Apply && sleep 4 && capture V3b-preview
+tap_node "Set wallpaper" || tap_node Set || tap_node Apply
+sleep 2; tap_node "Home screen and lock screen" || tap_node "Home screen" || true
+sleep 3; adb shell input keyevent 3; sleep 3; capture V3b-home
+adb shell dumpsys wallpaper > "$OUT/wallpaper.txt" 2>&1 || true
 
 # --- D3: BROWSABLE launch ---
 run_case "D-browsable-http" 3 am start -a android.intent.action.VIEW \
