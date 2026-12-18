@@ -77,4 +77,8 @@
     <string name="btn_set_wallpaper">設定桌布</string>
     <string name="btn_close">關閉</string>
     <string name="btn_confirm_apply">確認套用</string>
+
+    <!-- Errors -->
+    <string name="error_unsupported_source">只能開啟本機的 HTML 檔案。</string>
+    <string name="error_renderer_crashed">此頁面發生異常，已關閉。</string>
 </resources>
