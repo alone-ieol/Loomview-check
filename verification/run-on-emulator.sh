@@ -134,8 +134,11 @@ PYEOF
 import_file() { # $1 case $2 filename
   adb shell am force-stop "$PKG" || true; sleep 1; adb logcat -c || true
   adb shell am start -n "$PKG/.ui.browser.BrowserActivity" >>"$OUT/$1.stdout.txt" 2>&1 || true
-  sleep 4
-  tap_node Import || adb shell input tap 720 1665
+  sleep 4; capture "$1-browser"
+  adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1; adb pull /sdcard/window_dump.xml "$OUT/$1-dump.xml" >/dev/null 2>&1 || true
+  tap_node Import || adb shell input tap 720 1462
+  sleep 3; capture "$1-picker1"
+  tap_node "$2" || adb shell input tap 1285 2330
   sleep 3; capture "$1-picker"
   tap_node "$2" || { tap_node Download; sleep 2; tap_node "$2"; }
   sleep 6; capture "$1"
