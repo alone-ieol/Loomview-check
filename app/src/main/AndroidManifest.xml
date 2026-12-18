@@ -6,17 +6,16 @@
     <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.SET_WALLPAPER_HINTS" />
 
-    <!-- 【暫時】除錯用途：目前為了排查黑屏問題，需要讓 HTML 能載入 Eruda（CDN 版）
-         這個線上除錯工具。問題排查完成後應移除這個權限，回到原本「完全離線運作」的設計。
-         正式版本不應該預設申請此權限——見下方原始說明。
-         全面採用 SAF (content://) 存取檔案，App 完全離線運作。
-         若之後某些 HTML 內容需要連網資源（例如引用外部 CDN），
-         使用者在該 HTML 載入失敗時應能自行判斷，App 本身不主動要求此權限。 -->
-    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- SECURITY: no INTERNET permission here on purpose.
+         Loomview renders untrusted HTML/JS and is designed to be fully offline; without this
+         permission the OS itself blocks every network socket of this app (including WebSocket / WebRTC,
+         which WebViewClient.shouldInterceptRequest cannot see).
+         Debug builds get INTERNET from app/src/debug/AndroidManifest.xml for developer tooling only. -->
 
     <application
         android:name=".LoomviewApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:usesCleartextTraffic="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/Theme.Loomview"
@@ -35,7 +34,15 @@
 
         <!-- ============ 檢視器：通用 HTML 容器 ============ -->
         <!-- P0 核心：讓 Loomview 出現在系統「開啟方式」選單中，
-             對任何 .html 檔案一視同仁，不做內容假設。 -->
+             對任何 .html 檔案一視同仁，不做內容假設。
+
+             SECURITY: this activity is exported, so any app can also start it with an *explicit* intent
+             that bypasses the filters below. ViewerActivity therefore re-validates the incoming URI
+             (content:// only, see UrlPolicy) instead of trusting these filters.
+             - The file:// filter was removed: the app has no storage permission, so it never worked on
+               modern Android, and file:// is no longer an accepted source.
+             - CATEGORY_BROWSABLE was removed: opening a local file from a file manager only needs DEFAULT,
+               and BROWSABLE would let web content launch this activity. -->
         <activity
             android:name=".ui.viewer.ViewerActivity"
             android:exported="true"
@@ -47,15 +54,7 @@
             <intent-filter android:label="@string/open_with_loomview">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
-                <data android:mimeType="text/html" />
-            </intent-filter>
-            <intent-filter android:label="@string/open_with_loomview">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="file" />
                 <data android:mimeType="text/html" />
             </intent-filter>
 
