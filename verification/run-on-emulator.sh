@@ -112,6 +112,35 @@ open_url "C2-fps" 8 "$PDIR/fps-audio-touch.html"
 open_url "C3-audio" 5 "$PDIR/audio.html"
 open_url "X-localhost-beacon" 4 "http://127.0.0.1:$PORT/external.html"
 
+
+# tap_node: uiautomator dump, find node by text/content-desc, tap center.
+tap_node() {
+  adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || return 1
+  adb pull /sdcard/window_dump.xml /tmp/window_dump.xml >/dev/null 2>&1 || return 1
+  python3 - "$1" <<'PYEOF' > /tmp/tap_xy.txt
+import re,sys
+xml=open('/tmp/window_dump.xml',errors='ignore').read()
+for m in re.finditer(r'(?:text|content-desc)="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',xml):
+    if sys.argv[1].lower() in m.group(1).lower():
+        x=(int(m.group(2))+int(m.group(4)))//2; y=(int(m.group(3))+int(m.group(5)))//2
+        print(x,y); break
+PYEOF
+  read X Y < /tmp/tap_xy.txt
+  [ -n "$X" ] || return 1
+  echo "tap_node '$1' -> $X $Y" >> "$OUT/commands.txt"
+  adb shell input tap "$X" "$Y"
+}
+# import_file: real SAF flow. BrowserActivity -> Import -> picker -> file.
+import_file() { # $1 case $2 filename
+  adb shell am force-stop "$PKG" || true; sleep 1; adb logcat -c || true
+  adb shell am start -n "$PKG/.ui.browser.BrowserActivity" >>"$OUT/$1.stdout.txt" 2>&1 || true
+  sleep 4
+  tap_node Import || adb shell input tap 720 1665
+  sleep 3; capture "$1-picker"
+  tap_node "$2" || { tap_node Download; sleep 2; tap_node "$2"; }
+  sleep 6; capture "$1"
+}
+
 # --- Round 3: security-hardening patch verification (release focus) ---
 # content:// URI for a Download file via ExternalStorageProvider, with grant.
 content_uri() { echo "content://com.android.externalstorage.documents/document/primary%3ADownload%2F$1"; }
@@ -121,6 +150,8 @@ open_content() { # $1 case $2 filename
   sleep 6; capture "$1"
 }
 top_activity() { adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' || true; }
+
+adb shell dumpsys package "$PKG" | grep -A5 'requested permissions' > "$OUT/permissions.txt" 2>&1 || true
 
 # V2: explicit intents https/javascript/file -> Toast + close
 for spec in "V2-https https://example.com/" "V2-javascript javascript:alert(1)" "V2-file file:///data/data/$PKG/"; do
@@ -132,7 +163,7 @@ done
 # the page but produce zero server requests.
 sed "s/__HOST__/$HOST/g" verification/payloads/net-probe.html > /tmp/net-probe.html
 adb push /tmp/net-probe.html /sdcard/Download/net-probe.html >/dev/null
-open_content V1-net-probe net-probe.html
+import_file V1-net-probe net-probe.html
 top_activity > "$OUT/V1-top.txt"
 
 # V5: SAF cross-file: B (content) tries to read A (content) via script/fetch
@@ -140,11 +171,11 @@ A_URI="$(content_uri secret-a.html)"
 sed -e "s/__HOST__/$HOST/g" -e "s|__A_URI__|$A_URI|g" verification/payloads/saf-b.html > /tmp/saf-b.html
 adb push /tmp/saf-b.html /sdcard/Download/saf-b.html >/dev/null
 echo "A_URI=$A_URI" >> "$OUT/commands.txt"
-open_content V5-saf-cross saf-b.html
+import_file V5-saf-cross saf-b.html
 
 # V4: crash page in Viewer: app must not die, viewer closes (renderer gone)
 adb shell pidof "$PKG" > "$OUT/V4-pid-before.txt" || true
-open_content V4-crash crash.html
+import_file V4-crash crash.html
 sleep 8; capture V4-crash-after
 adb shell pidof "$PKG" > "$OUT/V4-pid-after.txt" || true
 top_activity > "$OUT/V4-top.txt"
