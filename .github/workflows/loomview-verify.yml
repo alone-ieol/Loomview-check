@@ -1,0 +1,91 @@
+name: loomview-verify
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # The repo has gradle-wrapper.properties (Gradle 8.7) but no gradlew
+      # script or wrapper jar, so provision Gradle directly.
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Build debug and release
+        run: gradle :app:assembleDebug :app:assembleRelease --no-daemon
+      - name: Build comparison variant (allowFileAccess/allowContentAccess=false)
+        run: |
+          sed -i 's/allowFileAccess = true/allowFileAccess = false/; s/allowContentAccess = true/allowContentAccess = false/' \
+            app/src/main/java/com/loomview/app/util/WebViewConfigurator.kt
+          grep -n 'allowFileAccess\|allowContentAccess' \
+            app/src/main/java/com/loomview/app/util/WebViewConfigurator.kt
+          gradle :app:assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk /tmp/app-debug-nofileaccess.apk
+          git checkout -- app/src/main/java/com/loomview/app/util/WebViewConfigurator.kt
+          # Restore the normal debug APK overwritten by the variant build.
+          gradle :app:assembleDebug --no-daemon
+      - name: Collect APKs, sign release with a CI debug key, dump permissions
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/debug/app-debug.apk out/app-debug.apk
+          cp /tmp/app-debug-nofileaccess.apk out/app-debug-nofileaccess.apk
+          # Release has no signingConfig, so assembleRelease is unsigned and
+          # cannot be installed. Sign it with a throwaway CI key purely so
+          # the emulator can install it; this is not a distribution signature.
+          keytool -genkeypair -keystore /tmp/ci.keystore -storepass android \
+            -alias ci -keypass android -keyalg RSA -keysize 2048 -validity 30 \
+            -dname 'CN=Loomview CI'
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" sign --ks /tmp/ci.keystore --ks-pass pass:android \
+            --out out/app-release.apk \
+            app/build/outputs/apk/release/app-release-unsigned.apk
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt | sort -V | tail -1)
+          for apk in out/*.apk; do
+            "$AAPT" dump permissions "$apk" > "out/$(basename "$apk" .apk).permissions.txt"
+            sha256sum "$apk" >> out/SHA256SUMS.txt
+          done
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apks
+          path: out/
+
+  verify:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api-level: [26, 34, 35]
+        build-type: [debug, release, debug-nofileaccess]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: apks
+          path: apks
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run verification on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api-level }}
+          target: google_apis
+          arch: x86_64
+          profile: Nexus 6
+          script: bash verification/run-on-emulator.sh ${{ matrix.api-level }} ${{ matrix.build-type }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-api${{ matrix.api-level }}-${{ matrix.build-type }}
+          path: results/
