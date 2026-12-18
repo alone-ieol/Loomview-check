@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs on the GitHub Actions runner with a booted emulator.
-# Usage: run-on-emulator.sh <api-level> <debug|release>
-# Every case records: command, screenshot, logcat slice, server log slice.
+# Usage: run-on-emulator.sh <api-level> <debug|release|debug-nofileaccess>
+# Every case records: command, screenshot, logcat slice.
 set -u
 API="$1"; BUILD="$2"
 PKG="com.loomview.app"
@@ -20,19 +20,26 @@ record_env() {
   } > "$OUT/environment.txt" 2>&1
 }
 
-capture() {  # capture <case-name>
+capture() {
   adb exec-out screencap -p > "$OUT/$1.png" 2>/dev/null || true
   adb logcat -d > "$OUT/$1.logcat.txt" 2>/dev/null || true
   adb logcat -c || true
 }
 
-run_case() {  # run_case <case-name> <adb shell command...>
-  local name="$1"; shift
+run_case() {  # run_case <name> <wait-secs> <adb shell command...>
+  local name="$1" wait="$2"; shift 2
   echo "\$ adb shell $*" >> "$OUT/commands.txt"
   adb shell "$@" >> "$OUT/$name.stdout.txt" 2>&1
   echo "exit=$?" >> "$OUT/$name.stdout.txt"
-  sleep 3
+  sleep "$wait"
   capture "$name"
+}
+
+# Open a URL in ViewerActivity. The data argument is single-quoted so the
+# device shell does not split on parentheses etc. (javascript:alert(1)).
+open_url() {  # open_url <name> <wait> <url>
+  run_case "$1" "$2" am start -n "$PKG/$VIEWER" \
+    -a android.intent.action.VIEW -d "'$3'"
 }
 
 record_env
@@ -41,44 +48,96 @@ APK="apks/app-${BUILD}.apk"
 echo "apk=$APK" >> "$OUT/environment.txt"
 adb install -r "$APK" >> "$OUT/install.txt" 2>&1
 
-# Payload server on the runner host; emulator sees it as 10.0.2.2.
 python3 verification/payload_server.py --port "$PORT" > "$OUT/server.txt" 2>&1 &
 SERVER_PID=$!
 trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
 sleep 1
-
 HOST="10.0.2.2:$PORT"
+PROBE_DIR="/sdcard/Download/loomview-probe"
 
-# A2: arbitrary-URL intents into ViewerActivity
-for spec in \
-  "https-intent|https://$HOST/external.html" \
-  "http-intent|http://$HOST/external.html" \
-  "javascript-intent|javascript:alert(1)" \
-  "file-appdata-intent|file:///data/data/$PKG/" \
-  "file-sdcard-intent|file:///sdcard/Download/probe.html" ; do
-  name="${spec%%|*}"; data="${spec#*|}"
-  run_case "A2-$name" am start -n "$PKG/$VIEWER" -a android.intent.action.VIEW -d "$data"
+# Place probe pages on shared storage with __HOST__ resolved, plus siblings.
+adb shell mkdir -p "$PROBE_DIR" >/dev/null 2>&1
+mkdir -p /tmp/probe-push
+for f in verification/payloads/*.html; do
+  sed "s/__HOST__/$HOST/g" "$f" > "/tmp/probe-push/$(basename "$f")"
 done
+cp /tmp/probe-push/external.html /tmp/probe-push/probe.html
+echo "LOOMVIEW_SIBLING_SECRET" > /tmp/probe-push/sibling.txt
+adb push /tmp/probe-push/. "$PROBE_DIR/" >> "$OUT/install.txt" 2>&1
+adb push /tmp/probe-push/probe.html /sdcard/Download/probe.html >> "$OUT/install.txt" 2>&1
 
-# A2b: SEND intent with EXTRA_STREAM (same data set, one representative)
-run_case "A2-send-stream" am start -n "$PKG/$VIEWER" \
-  -a android.intent.action.SEND --eu android.intent.extra.STREAM "http://$HOST/external.html"
+# --- A1/A2: external comms + arbitrary-URL intents ---
+# https to a real site proves TLS loading; the local self-signed/plain
+# endpoint only proves certificate rejection, recorded separately.
+open_url "A1-https-public" 5 "https://example.com/"
+open_url "A2-https-local" 3 "https://$HOST/external.html"
+open_url "A2-http-intent" 3 "http://$HOST/external.html"
+open_url "A2-javascript-intent" 3 "javascript:alert(1)"
+open_url "A2-file-appdata-intent" 3 "file:///data/data/$PKG/"
+open_url "A2-file-sdcard-intent" 3 "file:///sdcard/Download/probe.html"
+run_case "A2-send-stream" 3 am start -n "$PKG/$VIEWER" \
+  -a android.intent.action.SEND --eu android.intent.extra.STREAM "'http://$HOST/external.html'"
 
-# D: BROWSABLE launch
-run_case "D-browsable" am start -a android.intent.action.VIEW \
-  -c android.intent.category.BROWSABLE -d "http://$HOST/external.html"
+# --- B1: navigation / UI spoofing (pages auto-trigger) ---
+open_url "B1-nav-location" 4 "file://$PROBE_DIR/nav-location.html"
+run_case "B1-back-after-nav" 2 input keyevent 4
+open_url "B1-nav-windowopen" 4 "file://$PROBE_DIR/nav-windowopen.html"
+open_url "B1-nav-intent" 4 "file://$PROBE_DIR/nav-intent.html"
 
-# D: backup surface
-adb shell bmgr backupnow "$PKG" > "$OUT/D-bmgr.txt" 2>&1 || true
-adb backup -f "$OUT/D-backup.ab" -noapk "$PKG" >> "$OUT/D-bmgr.txt" 2>&1 || true
+# --- B2: file/content access from a local page ---
+open_url "B2-file-access" 5 "file://$PROBE_DIR/file-access.html"
 
-# Process / wallpaper service state snapshot
-adb shell dumpsys activity processes > "$OUT/processes.txt" 2>&1 || true
+# --- C5: permission-gated APIs ---
+open_url "C5-permissions" 5 "file://$PROBE_DIR/permissions.html"
+
+# --- C2/C3: FPS cap + audio autoplay (viewer) ---
+open_url "C2-fps" 8 "file://$PROBE_DIR/fps-audio-touch.html"
+open_url "C3-audio" 5 "file://$PROBE_DIR/audio.html"
+
+# --- A3/C4: live wallpaper + touch on home screen (best effort) ---
+adb shell cmd wallpaper help > "$OUT/A3-wallpaper-help.txt" 2>&1 || true
+run_case "A3-set-live-wallpaper" 4 cmd wallpaper set-live-wallpaper \
+  "$PKG/.wallpaper.LoomviewLiveWallpaper"
+adb shell input keyevent 3 >/dev/null 2>&1; sleep 2
+capture "A3-home"
+adb shell input swipe 500 1200 500 600 300 >/dev/null 2>&1; sleep 1
+adb shell input tap 500 900 >/dev/null 2>&1; sleep 1
+capture "C4-home-touch"
 adb shell dumpsys wallpaper > "$OUT/wallpaper.txt" 2>&1 || true
 
-# TODO_REPO: wallpaper set + reboot persistence (A3), SAF picker flows (B2),
-# renderer crash (C1), FPS cap (C2), audio (C3), touch (C4) need UI
-# automation against the real UI; payloads for them live in payloads/.
+# --- C1: renderer crash (last; may kill the app process) ---
+adb shell pidof "$PKG" > "$OUT/C1-pid-before.txt" 2>&1 || true
+open_url "C1-crash" 12 "file://$PROBE_DIR/crash.html"
+adb shell pidof "$PKG" > "$OUT/C1-pid-after.txt" 2>&1 || true
+adb shell dumpsys activity processes > "$OUT/processes.txt" 2>&1 || true
+
+# --- D3: BROWSABLE launch ---
+run_case "D-browsable" 3 am start -a android.intent.action.VIEW \
+  -c android.intent.category.BROWSABLE -d "'http://$HOST/external.html'"
+
+# --- D1: backup surface + what app data contains (debug: run-as) ---
+adb shell bmgr list transports > "$OUT/D-bmgr.txt" 2>&1 || true
+adb shell bmgr backupnow "$PKG" >> "$OUT/D-bmgr.txt" 2>&1 || true
+adb backup -f "$OUT/D-backup.ab" -noapk "$PKG" >> "$OUT/D-bmgr.txt" 2>&1 || true
+adb shell run-as "$PKG" ls -R . > "$OUT/D1-appdata-listing.txt" 2>&1 || true
+adb exec-out run-as "$PKG" cat databases/loomview.db > "$OUT/D1-loomview.db" 2>/dev/null || true
+python3 - "$OUT/D1-loomview.db" > "$OUT/D1-db-dump.txt" 2>&1 <<'PY' || true
+import sqlite3, sys
+try:
+    con = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+    for (name,) in con.execute(
+            "select name from sqlite_master where type='table'"):
+        print("table:", name)
+        for row in con.execute(f"select * from \"{name}\" limit 20"):
+            print(" ", row)
+except Exception as e:
+    print("db dump failed:", e)
+PY
+
+# TODO: SAF picker flows (B2 content:// cross-file, sibling resolution via
+# content URI), remote-URL wallpaper persistence across reboot (A3 full),
+# lock-screen touch (C4), revoked-permission wallpaper (D4) still need
+# UI automation against the real UI.
 
 cp results/server-requests.jsonl "$OUT/server-requests.jsonl" 2>/dev/null || true
 echo "done: $OUT"
