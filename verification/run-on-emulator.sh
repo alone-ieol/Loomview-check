@@ -53,7 +53,7 @@ SERVER_PID=$!
 trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
 sleep 1
 HOST="10.0.2.2:$PORT"
-PROBE_DIR="/sdcard/Download/loomview-probe"
+PROBE_DIR="/sdcard/Android/data/$PKG/files/loomview-probe"
 
 # Place probe pages on shared storage with __HOST__ resolved, plus siblings.
 adb shell mkdir -p "$PROBE_DIR" >/dev/null 2>&1
@@ -66,6 +66,9 @@ echo "LOOMVIEW_SIBLING_SECRET" > /tmp/probe-push/sibling.txt
 adb push /tmp/probe-push/. "$PROBE_DIR/" >> "$OUT/install.txt" 2>&1
 adb push /tmp/probe-push/probe.html /sdcard/Download/probe.html >> "$OUT/install.txt" 2>&1
 
+# Seed app state: first launch creates Room DB / DataStore.
+run_case "A0-launch" 4 monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
+
 # --- A1/A2: external comms + arbitrary-URL intents ---
 # https to a real site proves TLS loading; the local self-signed/plain
 # endpoint only proves certificate rejection, recorded separately.
@@ -73,6 +76,9 @@ open_url "A1-https-public" 5 "https://example.com/"
 open_url "A2-https-local" 3 "https://$HOST/external.html"
 open_url "A2-http-intent" 3 "http://$HOST/external.html"
 open_url "A2-javascript-intent" 3 "javascript:alert(1)"
+adb shell input keyevent 66 >/dev/null 2>&1; sleep 1
+adb shell input keyevent 4 >/dev/null 2>&1; sleep 1
+capture "A2-javascript-dismissed"
 open_url "A2-file-appdata-intent" 3 "file:///data/data/$PKG/"
 open_url "A2-file-sdcard-intent" 3 "file:///sdcard/Download/probe.html"
 run_case "A2-send-stream" 3 am start -n "$PKG/$VIEWER" \
@@ -95,9 +101,29 @@ open_url "C2-fps" 8 "file://$PROBE_DIR/fps-audio-touch.html"
 open_url "C3-audio" 5 "file://$PROBE_DIR/audio.html"
 
 # --- A3/C4: live wallpaper + touch on home screen (best effort) ---
-adb shell cmd wallpaper help > "$OUT/A3-wallpaper-help.txt" 2>&1 || true
-run_case "A3-set-live-wallpaper" 4 cmd wallpaper set-live-wallpaper \
-  "$PKG/.wallpaper.LoomviewLiveWallpaper"
+tap_text() {  # tap_text <substring>: tap center of matching UI node
+  adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || return 1
+  adb pull /sdcard/window_dump.xml "$OUT/window_dump.xml" >/dev/null 2>&1 || return 1
+  local xy
+  xy=$(python3 - "$OUT/window_dump.xml" "$1" <<'PYEOF'
+import re, sys
+xml = open(sys.argv[1], encoding="utf-8", errors="ignore").read()
+for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml):
+    if sys.argv[2].lower() in m.group(1).lower():
+        x = (int(m.group(2)) + int(m.group(4))) // 2
+        y = (int(m.group(3)) + int(m.group(5))) // 2
+        print(x, y); break
+PYEOF
+)
+  [ -n "$xy" ] || return 1
+  echo "tap_text '$1' -> $xy" >> "$OUT/commands.txt"
+  adb shell input tap $xy >/dev/null 2>&1
+}
+run_case "A3-wallpaper-chooser" 4 am start   -a android.service.wallpaper.LIVE_WALLPAPER_CHOOSER
+tap_text "Loomview" && sleep 3 && capture "A3-wallpaper-preview"
+tap_text "Set wallpaper" || tap_text "壁紙を設定" || tap_text "Set as wallpaper"
+sleep 3
+capture "A3-wallpaper-applied"
 adb shell input keyevent 3 >/dev/null 2>&1; sleep 2
 capture "A3-home"
 adb shell input swipe 500 1200 500 600 300 >/dev/null 2>&1; sleep 1
