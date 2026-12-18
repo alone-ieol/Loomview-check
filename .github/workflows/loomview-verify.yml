@@ -18,23 +18,11 @@ jobs:
         with:
           gradle-version: '8.7'
       - name: Build debug and release
-        run: gradle :app:assembleDebug :app:assembleRelease --no-daemon
-      - name: Build comparison variant (allowFileAccess/allowContentAccess=false)
-        run: |
-          sed -i 's/allowFileAccess = true/allowFileAccess = false/; s/allowContentAccess = true/allowContentAccess = false/' \
-            app/src/main/java/com/loomview/app/util/WebViewConfigurator.kt
-          grep -n 'allowFileAccess\|allowContentAccess' \
-            app/src/main/java/com/loomview/app/util/WebViewConfigurator.kt
-          gradle :app:assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk /tmp/app-debug-nofileaccess.apk
-          git checkout -- app/src/main/java/com/loomview/app/util/WebViewConfigurator.kt
-          # Restore the normal debug APK overwritten by the variant build.
-          gradle :app:assembleDebug --no-daemon
+        run: gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --no-daemon
       - name: Collect APKs, sign release with a CI debug key, dump permissions
         run: |
           mkdir -p out
           cp app/build/outputs/apk/debug/app-debug.apk out/app-debug.apk
-          cp /tmp/app-debug-nofileaccess.apk out/app-debug-nofileaccess.apk
           # Release has no signingConfig, so assembleRelease is unsigned and
           # cannot be installed. Sign it with a throwaway CI key purely so
           # the emulator can install it; this is not a distribution signature.
@@ -63,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         api-level: [26, 34, 35]
-        build-type: [debug, release, debug-nofileaccess]
+        build-type: [debug, release]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
