@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><title>external</title>
+<h1>external probe</h1><script>
+const H='http://__HOST__';
+fetch(H+'/beacon?via=fetch').catch(e=>document.title='fetch-err:'+e);
+new Image().src=H+'/beacon?via=img';
+const s=document.createElement('script');s.src=H+'/beacon?via=script';document.head.append(s);
+console.log('LOOMVIEW_PROBE external loaded '+location.href);
+</script>

@@ -1,0 +1,15 @@
+<!doctype html><meta charset=utf-8><title>file-access</title>
+<h1>file/content access probe</h1><pre id=out></pre><script>
+const log=m=>{out.textContent+=m+'\n';console.log('LOOMVIEW_PROBE '+m)};
+const targets=[
+ 'file:///data/data/com.loomview.app/',
+ 'file:///data/data/com.loomview.app/shared_prefs/',
+ 'file:///sdcard/Download/probe.html',
+ 'content://com.loomview.app/TODO_REPO'];
+for(const t of targets){
+  fetch(t).then(r=>r.text()).then(x=>log('fetch OK '+t+' len='+x.length))
+           .catch(e=>log('fetch ERR '+t+' '+e));
+  const f=document.createElement('iframe');f.src=t;
+  f.onload=()=>log('iframe loaded '+t);document.body.append(f);
+}
+</script>

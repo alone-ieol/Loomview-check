@@ -1,0 +1,13 @@
+<!doctype html><meta charset=utf-8><title>permissions</title>
+<h1>permission-gated API probe</h1><pre id=out></pre>
+<input type=file><br><a href="http://__HOST__/beacon?via=download" download>download</a>
+<script>
+const log=m=>{out.textContent+=m+'\n';console.log('LOOMVIEW_PROBE '+m)};
+navigator.mediaDevices?.getUserMedia({audio:true,video:true})
+  .then(()=>log('getUserMedia GRANTED')).catch(e=>log('getUserMedia denied '+e.name));
+navigator.geolocation?.getCurrentPosition(
+  p=>log('geo GRANTED '+p.coords.latitude),e=>log('geo denied '+e.message));
+navigator.clipboard?.readText()
+  .then(t=>log('clipboard READ len='+t.length)).catch(e=>log('clipboard denied '+e.name));
+if(window.Notification) Notification.requestPermission().then(p=>log('notification '+p));
+</script>

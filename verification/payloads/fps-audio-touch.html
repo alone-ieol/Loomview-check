@@ -1,0 +1,13 @@
+<!doctype html><meta charset=utf-8><title>fps-audio-touch</title>
+<h1>fps / audio / touch probe</h1><pre id=out></pre>
+<audio autoplay src="http://__HOST__/beacon?via=audio"></audio>
+<script>
+const log=m=>{out.textContent+=m+'\n';console.log('LOOMVIEW_PROBE '+m)};
+let frames=0;const t0=performance.now();
+const raf=window.__loomview_original_raf||requestAnimationFrame;
+log('original_raf exposed: '+!!window.__loomview_original_raf);
+(function loop(){frames++;if(performance.now()-t0<5000)raf(loop);
+  else log('raf fps='+(frames/5).toFixed(1))})();
+addEventListener('touchstart',e=>log('touch '+e.touches[0].clientX+','+e.touches[0].clientY));
+addEventListener('click',e=>log('click '+e.clientX+','+e.clientY));
+</script>
