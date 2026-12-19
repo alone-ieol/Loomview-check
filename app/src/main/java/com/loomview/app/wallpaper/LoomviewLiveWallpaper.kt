@@ -12,6 +12,7 @@ import android.os.BatteryManager
 import android.os.Bundle
 import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
+import android.util.Log
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.ViewGroup
@@ -19,7 +20,9 @@ import android.webkit.WebView
 import com.loomview.app.data.datastore.RenderQuality
 import com.loomview.app.data.datastore.SettingsDataStore
 import com.loomview.app.util.UrlPolicy
+import com.loomview.app.util.WebViewWatchdog
 import com.loomview.app.util.applyLoomviewBaseSettings
+import com.loomview.app.util.buildFpsCapScript
 import com.loomview.app.util.loadLoomviewDocument
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -53,6 +56,16 @@ class LoomviewLiveWallpaper : WallpaperService() {
          */
         const val MAX_RENDERER_FAILURES = 3
         const val RENDERER_FAILURE_WINDOW_MS = 60_000L
+
+        /**
+         * A page that hangs is detected only after the watchdog timeout, so hangs are far slower than
+         * crashes and would never reach "3 per 60 s". They get their own, longer window: the third hang
+         * within 10 minutes leaves the page unloaded.
+         */
+        const val MAX_HANGS = 2
+        const val HANG_WINDOW_MS = 10 * 60_000L
+
+        const val TAG = "LoomviewWallpaper"
     }
 
     override fun onCreateEngine(): Engine = LoomviewEngine()
@@ -76,6 +89,19 @@ class LoomviewLiveWallpaper : WallpaperService() {
         private var virtualDisplay: VirtualDisplay? = null
         private var presentation: Presentation? = null
         private var displayManager: DisplayManager? = null
+
+        /**
+         * Restarts the page when its renderer stops answering (e.g. an endless loop). Only pings while
+         * the wallpaper is actually rendering, so a hidden / screen-off wallpaper is never "timed out".
+         */
+        private val watchdog = WebViewWatchdog(
+            webViewProvider = { webView },
+            isActive = { shouldRender() },
+            onHung = {
+                Log.e(TAG, "wallpaper page is unresponsive, restarting it")
+                handleRendererGone(hung = true)
+            },
+        )
 
         private val screenStateReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
@@ -128,6 +154,7 @@ class LoomviewLiveWallpaper : WallpaperService() {
             this@LoomviewLiveWallpaper.registerReceiver(batteryReceiver, batteryFilter)
 
             webView = createWebView()
+            watchdog.start()
 
             // 監聽目前選定的桌布 Uri；使用者之後換了另一份 HTML 檔案時，
             // 桌布會即時跟著更新，不需要重新套用桌布。
@@ -172,13 +199,14 @@ class LoomviewLiveWallpaper : WallpaperService() {
         }
 
         private val rendererFailureTimes = mutableListOf<Long>()
+        private val hangTimes = mutableListOf<Long>()
 
         private fun createWebView(): WebView = WebView(this@LoomviewLiveWallpaper).apply {
             // isWallpaperMode = true：容器不轉發輸入事件，僅此而已 —— 不做任何內容假設。
             applyLoomviewBaseSettings(
                 isWallpaperMode = true,
                 onPageFinished = { applyFpsCapToWebView() },
-                onRendererGone = { _, crashed -> handleRendererGone(crashed) },
+                onRendererGone = { _, _ -> handleRendererGone(hung = false) },
             )
         }
 
@@ -187,11 +215,15 @@ class LoomviewLiveWallpaper : WallpaperService() {
          * cause either). Tear the dead WebView down (required by the WebView contract once the client
          * returned true), then rebuild it and reload the wallpaper — unless this keeps happening, in
          * which case the page is left unloaded instead of crash-looping the wallpaper service.
+         *
+         * [hung] = true means the renderer was still alive but stopped answering (see [watchdog]); the
+         * WebView is torn down the same way, which also ends the stuck renderer.
          */
-        private fun handleRendererGone(@Suppress("UNUSED_PARAMETER") crashed: Boolean) {
+        private fun handleRendererGone(hung: Boolean) {
             val now = SystemClock.elapsedRealtime()
             rendererFailureTimes.removeAll { now - it > RENDERER_FAILURE_WINDOW_MS }
-            rendererFailureTimes.add(now)
+            hangTimes.removeAll { now - it > HANG_WINDOW_MS }
+            if (hung) hangTimes.add(now) else rendererFailureTimes.add(now)
 
             // Detach the dead WebView from the presentation window before destroying it.
             releaseVirtualDisplay()
@@ -201,7 +233,7 @@ class LoomviewLiveWallpaper : WallpaperService() {
             }
             webView = null
 
-            if (rendererFailureTimes.size > MAX_RENDERER_FAILURES) return
+            if (rendererFailureTimes.size > MAX_RENDERER_FAILURES || hangTimes.size > MAX_HANGS) return
 
             val fresh = createWebView()
             webView = fresh
@@ -220,9 +252,11 @@ class LoomviewLiveWallpaper : WallpaperService() {
             updateRenderingState()
         }
 
+        private fun shouldRender(): Boolean =
+            isVisibleState && (isScreenOn || !pauseWhenScreenOff)
+
         private fun updateRenderingState() {
-            val shouldRender = isVisibleState && (isScreenOn || !pauseWhenScreenOff)
-            if (shouldRender) {
+            if (shouldRender()) {
                 webView?.onResume()
             } else {
                 webView?.onPause()
@@ -305,30 +339,7 @@ class LoomviewLiveWallpaper : WallpaperService() {
         }
 
         private fun applyFpsCapToWebView() {
-            val js = """
-                (function() {
-                    if (!window.__loomview_original_raf) {
-                        window.__loomview_original_raf = window.requestAnimationFrame;
-                    }
-                    window.__loomview_fps = $currentFpsCap;
-                    if (!window.__loomview_raf_hooked) {
-                        window.__loomview_raf_hooked = true;
-                        var lastTime = 0;
-                        window.requestAnimationFrame = function(callback) {
-                            return window.__loomview_original_raf.call(window, function(time) {
-                                var interval = 1000 / window.__loomview_fps;
-                                if (time - lastTime >= interval) {
-                                    lastTime = time;
-                                    callback(time);
-                                } else {
-                                    window.requestAnimationFrame(callback);
-                                }
-                            });
-                        };
-                    }
-                })();
-            """.trimIndent()
-            webView?.evaluateJavascript(js, null)
+            webView?.evaluateJavascript(buildFpsCapScript(currentFpsCap), null)
         }
 
         override fun onTouchEvent(event: MotionEvent?) {
@@ -349,8 +360,22 @@ class LoomviewLiveWallpaper : WallpaperService() {
             updateRenderingState()
         }
 
+        /**
+         * The VirtualDisplay renders into this surface. Once the surface is gone it must not keep
+         * pointing at it: when a new surface arrives with the same size, updateWebViewScale() would
+         * otherwise see "size unchanged" and never rebuild the display, leaving the wallpaper frozen.
+         * Zeroing the remembered size forces a rebuild on the next onSurfaceChanged.
+         */
+        override fun onSurfaceDestroyed(holder: SurfaceHolder) {
+            releaseVirtualDisplay()
+            lastRenderWidth = 0
+            lastRenderHeight = 0
+            super.onSurfaceDestroyed(holder)
+        }
+
         override fun onDestroy() {
             super.onDestroy()
+            watchdog.stop()
             try {
                 this@LoomviewLiveWallpaper.unregisterReceiver(screenStateReceiver)
                 this@LoomviewLiveWallpaper.unregisterReceiver(batteryReceiver)
@@ -371,14 +396,20 @@ class LoomviewLiveWallpaper : WallpaperService() {
             releaseVirtualDisplay()
             if (width <= 0 || height <= 0 || !holder.surface.isValid) return
 
-            virtualDisplay = displayManager?.createVirtualDisplay(
-                "LoomviewWallpaper",
-                width,
-                height,
-                resources.displayMetrics.densityDpi,
-                holder.surface,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
-            )
+            // A failure here (e.g. a vendor restriction) must leave the wallpaper blank, not crash the service.
+            virtualDisplay = try {
+                displayManager?.createVirtualDisplay(
+                    "LoomviewWallpaper",
+                    width,
+                    height,
+                    resources.displayMetrics.densityDpi,
+                    holder.surface,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "createVirtualDisplay failed", e)
+                null
+            }
 
             virtualDisplay?.display?.let { display ->
                 // 使用 Presentation 將 WebView 附著在一個真實的、硬體加速的 Window 上，
