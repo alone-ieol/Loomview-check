@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewGroup
@@ -17,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.collectAsState
 import com.loomview.app.data.datastore.AppLanguage
@@ -25,6 +28,7 @@ import com.loomview.app.data.datastore.SettingsDataStore
 import com.loomview.app.ui.theme.LoomviewTheme
 import com.loomview.app.R
 import com.loomview.app.util.UrlPolicy
+import com.loomview.app.util.WebViewWatchdog
 import com.loomview.app.util.applyLoomviewBaseSettings
 import com.loomview.app.util.loadLoomviewDocument
 import dagger.hilt.android.AndroidEntryPoint
@@ -67,6 +71,19 @@ class ViewerActivity : ComponentActivity() {
     private var webViewDestroyed = false
 
     private fun webViewUsable(): Boolean = ::webView.isInitialized && !webViewDestroyed
+
+    /** True once the user asked to leave; a second back press then closes immediately. */
+    private var closing = false
+
+    /**
+     * Closes the viewer when the page stops answering (endless loop). Without it the renderer stays
+     * alive, so onRenderProcessGone never fires and the viewer would sit on a black screen.
+     */
+    private val watchdog = WebViewWatchdog(
+        webViewProvider = { if (webViewUsable()) webView else null },
+        isActive = { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) },
+        onHung = { handleRendererGone() },
+    )
 
     @Inject
     lateinit var settingsDataStore: SettingsDataStore
@@ -141,17 +158,28 @@ class ViewerActivity : ComponentActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                // Second press while the thumbnail is still being taken: leave right now.
+                if (closing) {
+                    finish()
+                    return
+                }
                 val currentUri = viewModel.state.value.uri
                 if (currentUri != null && webViewUsable()) {
+                    closing = true
                     // 隱藏 Compose UI（三個點等），確保截圖時只拍到純淨的 HTML/WebGL 畫面
                     overlayComposeView.visibility = android.view.View.INVISIBLE
+                    // Safety net: leaving the viewer must never depend on the thumbnail capture finishing
+                    // (a stuck page or a PixelCopy that never reports back would otherwise trap the user).
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        if (!isFinishing) finish()
+                    }, CLOSE_TIMEOUT_MS)
                     // 給 UI 一點時間套用隱藏狀態
                     overlayComposeView.post {
                         thumbnailGenerator.captureFromActiveWebView(currentUri, webView, window) { path ->
                             if (path != null) {
                                 viewModel.updateThumbnailPath(path)
                             }
-                            runOnUiThread { finish() }
+                            runOnUiThread { if (!isFinishing) finish() }
                         }
                     }
                 } else {
@@ -161,6 +189,7 @@ class ViewerActivity : ComponentActivity() {
         })
 
         handleIncomingIntent(intent)
+        watchdog.start()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -188,6 +217,7 @@ class ViewerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        watchdog.stop()
         if (webViewUsable()) {
             webViewDestroyed = true
             webView.destroy()
@@ -246,6 +276,9 @@ class ViewerActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_HTML_URI = "com.loomview.app.EXTRA_HTML_URI"
+
+        /** Upper bound for "back" -> viewer closed, however long the thumbnail capture takes. */
+        private const val CLOSE_TIMEOUT_MS = 2_000L
     }
 }
 
