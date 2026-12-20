@@ -131,7 +131,19 @@ class HtmlFileRepository @Inject constructor(
             false
         }
 
-    private fun queryDisplayNameAndSize(uri: Uri): Pair<String, Long> {
+    /**
+     * Never throws. A grant that was revoked or a provider that is gone (SecurityException,
+     * IllegalArgumentException, DeadObjectException ...) must not crash the viewer just because the
+     * file name could not be read; the last path segment is shown instead.
+     */
+    private fun queryDisplayNameAndSize(uri: Uri): Pair<String, Long> =
+        try {
+            queryDisplayNameAndSizeUnsafe(uri)
+        } catch (e: Exception) {
+            (uri.lastPathSegment ?: "unknown.html") to 0L
+        }
+
+    private fun queryDisplayNameAndSizeUnsafe(uri: Uri): Pair<String, Long> {
         // 優先走 DocumentFile，對 content:// 的相容性最好；失敗則退化為 Uri 最後一段字串。
         DocumentFile.fromSingleUri(context, uri)?.let { doc ->
             if (doc.exists()) {
