@@ -437,6 +437,7 @@ class LoomviewLiveWallpaper : WallpaperService() {
                     presentation?.show()
                 } catch (e: Exception) {
                     if (BuildConfig.DEBUG) e.printStackTrace()
+                    Unit
                 }
             }
         }
