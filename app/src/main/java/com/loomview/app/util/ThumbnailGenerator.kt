@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
+import com.loomview.app.BuildConfig
 import android.webkit.WebView
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -107,7 +108,7 @@ class ThumbnailGenerator @Inject constructor(
                 fallbackSoftwareCapture(uri, webView, bitmap, onComplete)
             }
         } catch (e: Exception) {
-            e.printStackTrace()
+            if (BuildConfig.DEBUG) e.printStackTrace()
             onComplete(null)
         }
     }
@@ -120,7 +121,7 @@ class ThumbnailGenerator @Inject constructor(
             webView.draw(canvas)
             saveBitmapAsync(uri, bitmap, onComplete)
         } catch (e: Exception) {
-            e.printStackTrace()
+            if (BuildConfig.DEBUG) e.printStackTrace()
             bitmap.recycle()
             onComplete(null)
         }
@@ -135,7 +136,7 @@ class ThumbnailGenerator @Inject constructor(
                 }
                 kotlinx.coroutines.withContext(Dispatchers.Main) { onComplete(file.absolutePath) }
             } catch (e: Exception) {
-                e.printStackTrace()
+                if (BuildConfig.DEBUG) e.printStackTrace()
                 kotlinx.coroutines.withContext(Dispatchers.Main) { onComplete(null) }
             } finally {
                 bitmap.recycle()
