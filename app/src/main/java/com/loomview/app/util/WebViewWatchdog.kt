@@ -108,6 +108,14 @@ class WebViewWatchdog(
         tracker.reset()
     }
 
+    /**
+     * Forget any ping that is in flight. Call this when the WebView is replaced: the old one is gone
+     * and will never answer, which would otherwise be mistaken for a hang of the new one.
+     */
+    fun reset() {
+        tracker.reset()
+    }
+
     private fun step() {
         val webView = webViewProvider()
         if (webView == null) {
