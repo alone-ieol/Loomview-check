@@ -26,9 +26,10 @@ import com.loomview.app.util.applyLoomviewBaseSettings
 import com.loomview.app.util.buildFpsCapScript
 import com.loomview.app.util.loadLoomviewDocument
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -74,7 +75,15 @@ class LoomviewLiveWallpaper : WallpaperService() {
     inner class LoomviewEngine : Engine() {
 
         private var webView: WebView? = null
-        private val engineScope = CoroutineScope(Dispatchers.Main + Job())
+        // SupervisorJob + handler: one failing settings collector must neither cancel the others nor reach
+        // the thread's uncaught-exception handler (which would kill the whole app process).
+        private val engineScope = CoroutineScope(
+            Dispatchers.Main + SupervisorJob() +
+                // Class name only: release logs must not carry exception messages (they can embed URIs).
+                CoroutineExceptionHandler { _, t ->
+                    Log.e(TAG, "wallpaper settings collector failed: ${t.javaClass.simpleName}")
+                },
+        )
         private var currentUriString: String? = null
         private var isVisibleState = false
         private var renderQuality = RenderQuality.STANDARD
@@ -93,11 +102,12 @@ class LoomviewLiveWallpaper : WallpaperService() {
 
         /**
          * Restarts the page when its renderer stops answering (e.g. an endless loop). Only pings while
-         * the wallpaper is actually rendering, so a hidden / screen-off wallpaper is never "timed out".
+         * the page is actually on screen: visible, and attached to a live VirtualDisplay / surface. A
+         * hidden, screen-off or detached WebView may legitimately not answer and must never be "timed out".
          */
         private val watchdog = WebViewWatchdog(
             webViewProvider = { webView },
-            isActive = { shouldRender() },
+            isActive = { shouldRender() && virtualDisplay != null && surfaceHolder.surface.isValid },
             onHung = {
                 Log.e(TAG, "wallpaper page is unresponsive, restarting it")
                 handleRendererGone(hung = true)
@@ -167,7 +177,19 @@ class LoomviewLiveWallpaper : WallpaperService() {
                         // a non-content value that an older version may have stored in DataStore.
                         if (!UrlPolicy.isAllowedSource(uri)) return@collectLatest
                         currentUriString = uriString
+                        if (webView == null) {
+                            // The previous page was given up on (crash / hang loop) and its WebView torn
+                            // down. Choosing a different file starts from a clean slate.
+                            rendererFailureTimes.clear()
+                            hangTimes.clear()
+                            webView = createWebView()
+                            watchdog.reset()
+                            lastRenderWidth = 0
+                            lastRenderHeight = 0
+                        }
                         webView?.loadLoomviewDocument(uri)
+                        updateWebViewScale()
+                        updateRenderingState()
                     }
                 }
             }
@@ -238,6 +260,9 @@ class LoomviewLiveWallpaper : WallpaperService() {
 
             val fresh = createWebView()
             webView = fresh
+            // A ping that was in flight to the old WebView will never be answered; don't let it count
+            // against the new one.
+            watchdog.reset()
             currentUriString?.let { fresh.loadLoomviewDocument(Uri.parse(it)) }
 
             // Force the VirtualDisplay / Presentation to be rebuilt around the new WebView.
@@ -290,12 +315,17 @@ class LoomviewLiveWallpaper : WallpaperService() {
             val renderHeight = (baseHeight * scale).toInt()
             
             // VirtualDisplay 始終維持跟螢幕實體大小一致，只有當旋轉螢幕時才需要重建 VirtualDisplay
-            if (baseWidth != lastRenderWidth || baseHeight != lastRenderHeight) {
+            //
+            // The size is only remembered once a VirtualDisplay was actually attempted. Remembering it
+            // while the surface was not valid yet (settings collectors can run before onSurfaceCreated)
+            // made every later onSurfaceChanged look like "unchanged" and left the wallpaper black for
+            // good. A missing VirtualDisplay (never built, or creation failed) is retried here as well.
+            if (baseWidth > 0 && baseHeight > 0 && webView != null && surfaceHolder.surface.isValid &&
+                (baseWidth != lastRenderWidth || baseHeight != lastRenderHeight || virtualDisplay == null)
+            ) {
                 lastRenderWidth = baseWidth
                 lastRenderHeight = baseHeight
-                if (baseWidth > 0 && baseHeight > 0 && surfaceHolder.surface.isValid) {
-                    recreateVirtualDisplay(surfaceHolder, baseWidth, baseHeight)
-                }
+                recreateVirtualDisplay(surfaceHolder, baseWidth, baseHeight)
             }
             
             // 利用 View 的 scaleX/Y 搭配較小的 LayoutParams，
@@ -377,8 +407,13 @@ class LoomviewLiveWallpaper : WallpaperService() {
         override fun onDestroy() {
             super.onDestroy()
             watchdog.stop()
+            // Separate try blocks: if the first unregister throws, the second receiver must still go.
             try {
                 this@LoomviewLiveWallpaper.unregisterReceiver(screenStateReceiver)
+            } catch (e: Exception) {
+                // Ignore if not registered
+            }
+            try {
                 this@LoomviewLiveWallpaper.unregisterReceiver(batteryReceiver)
             } catch (e: Exception) {
                 // Ignore if not registered
@@ -386,6 +421,8 @@ class LoomviewLiveWallpaper : WallpaperService() {
             engineScope.cancel()
             releaseVirtualDisplay()
             webView?.apply {
+                // destroy() must not be called while the WebView is still attached to a window.
+                (parent as? ViewGroup)?.removeView(this)
                 stopLoading()
                 onPause()
                 destroy()
@@ -408,7 +445,7 @@ class LoomviewLiveWallpaper : WallpaperService() {
                     DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
                 )
             } catch (e: Exception) {
-                Log.e(TAG, "createVirtualDisplay failed", e)
+                Log.e(TAG, "createVirtualDisplay failed: ${e.javaClass.simpleName}")
                 null
             }
 
