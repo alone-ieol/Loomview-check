@@ -1,0 +1,176 @@
+rules:
+  # ---------------------------------------------------------------------------
+  # 主張: 「exported な Viewer に届く URI は content:// のみ。検証してから使う」
+  # Intent から URI を取り出す関数の中に UrlPolicy.isAllowedSource の呼び出しが無いものを検出する。
+  #
+  # taint モードは採用しなかった（実コードの書き方で誤検知と見逃しが出たため）:
+  #   - `if (uri != null && !isAllowedSource(uri)) return` は、uri == null の経路が
+  #     サニタイズされないまま合流するため、安全なコードまで検出した
+  #   - when 式や ?.let { } ラムダ越しの流れは追えず、見逃した
+  # そのため「同じ関数内に検証呼び出しがあるか」だけを見る監査ルールにしている。
+  # 限界: 検証が失敗したときに return / 中断することまでは保証しない。
+  #       検証が別の関数にある場合も検出される（手動で確認する）。
+  # ---------------------------------------------------------------------------
+  - id: loomview-intent-uri-read-without-validation
+    languages: [kotlin]
+    severity: ERROR
+    message: >-
+      Intent から取り出した値を、同じ関数内で UrlPolicy.isAllowedSource() に通していません。
+      ViewerActivity は exported のため、明示的 Intent で任意の URI が届きます。
+      検証が別の関数にある場合は、そこで確実に中断されていることを確認してください。
+    metadata:
+      claim: "入口URL検証 (content:// のみ許可)"
+      tool-role: "静的: 検証呼び出しの欠落を検出（取りこぼしを避ける監査ルール）"
+    patterns:
+      - pattern-either:
+          - pattern: intent.data
+          - pattern: intent.getData()
+          - pattern: intent.dataString
+          - pattern: intent.parcelableExtraCompat(...)
+          - pattern: intent.getParcelableExtra(...)
+          - pattern: intent.getStringExtra(...)
+      - pattern-inside: |
+          fun $F(...) { ... }
+      - pattern-not-inside: |
+          fun $F(...) {
+            ...
+            UrlPolicy.isAllowedSource(...)
+            ...
+          }
+
+  # ---------------------------------------------------------------------------
+  # 主張: 「WebView は file:// を使わず、混在コンテンツも許可しない」
+  # 禁止設定。既存の forbidden_patterns.sh は grep のため、Java 風 setter や
+  # 代入の書式違いで抜けやすい。ここでは両方の書式を見る。
+  # ---------------------------------------------------------------------------
+  - id: loomview-webview-forbidden-setting
+    languages: [kotlin]
+    severity: ERROR
+    message: >-
+      Loomview の方針で禁止されている WebView 設定です（file アクセス、ユニバーサルアクセス、
+      混在コンテンツ許可、複数ウィンドウ、JS による自動ウィンドウ生成）。
+    metadata:
+      claim: "file:// 無効化 / 混在コンテンツ不許可 / ナビゲーション制限"
+    pattern-either:
+      - pattern: allowFileAccess = true
+      - pattern: allowFileAccessFromFileURLs = true
+      - pattern: allowUniversalAccessFromFileURLs = true
+      - pattern: javaScriptCanOpenWindowsAutomatically = true
+      - pattern: mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+      - pattern: mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+      - pattern: $S.setAllowFileAccess(true)
+      - pattern: $S.setAllowFileAccessFromFileURLs(true)
+      - pattern: $S.setAllowUniversalAccessFromFileURLs(true)
+      - pattern: $S.setSupportMultipleWindows(true)
+      - pattern: $S.setJavaScriptCanOpenWindowsAutomatically(true)
+
+  # ---------------------------------------------------------------------------
+  # 「承知の上で許可している」設定の棚卸し。
+  # 変更されたら必ずレビューに載せるための INFO。現状の該当は
+  #   allowContentAccess = true（メイン文書が content:// のため）
+  #   mediaPlaybackRequiresUserGesture = false（自動再生は製品判断）
+  # ---------------------------------------------------------------------------
+  - id: loomview-webview-accepted-tradeoff
+    languages: [kotlin]
+    severity: INFO
+    message: >-
+      受容済みのトレードオフ設定です。変更・追加時はレビュー対象にしてください。
+      allowContentAccess=true は他文書の読み取り防御が UrlPolicy 頼みになります（SAF越境の動的検証が必要）。
+    metadata:
+      claim: "SAF越境読み取り / 音声自動再生（READMEの「保証しないこと」）"
+    pattern-either:
+      - pattern: allowContentAccess = true
+      - pattern: $S.setAllowContentAccess(true)
+      - pattern: mediaPlaybackRequiresUserGesture = false
+      - pattern: $S.setMediaPlaybackRequiresUserGesture(false)
+
+  # ---------------------------------------------------------------------------
+  # 主張: 「ネイティブブリッジなし、WebView へ渡すものを限定」
+  # evaluateJavascript に定数以外を渡している箇所。ページ由来・Intent由来の文字列が
+  # 混ざるとホスト側からのスクリプト注入になる。
+  # ---------------------------------------------------------------------------
+  - id: loomview-evaluatejavascript-nonliteral
+    languages: [kotlin]
+    severity: WARNING
+    message: >-
+      evaluateJavascript に定数以外を渡しています。引数に外部由来の文字列が混ざらないこと
+      （数値のみ等）を確認してください。
+    metadata:
+      claim: "ネイティブブリッジなし"
+    patterns:
+      - pattern-either:
+          - pattern: $W.evaluateJavascript($ARG, ...)
+          - pattern: $W?.evaluateJavascript($ARG, ...)
+      - pattern-not: $W.evaluateJavascript("...", ...)
+      - pattern-not: $W?.evaluateJavascript("...", ...)
+
+  # ---------------------------------------------------------------------------
+  # 主張: 「デバッグログは debug 限定、URL を出力しない」
+  # BuildConfig.DEBUG ガード外の Log 呼び出しと printStackTrace は、
+  # 例外メッセージ経由で content:// URI やファイル名が logcat に出る経路になりうる。
+  # ---------------------------------------------------------------------------
+  - id: loomview-log-outside-debug-guard
+    languages: [kotlin]
+    severity: INFO
+    message: >-
+      release でも実行される Log 呼び出しです。URI・ファイル名・例外メッセージが含まれないことを確認してください。
+    metadata:
+      claim: "ログ漏洩防止 (debug限定)"
+    patterns:
+      - pattern: Log.$LVL(...)
+      - pattern-not-inside: |
+          if (BuildConfig.DEBUG) { ... }
+      - pattern-not-inside: |
+          if (BuildConfig.DEBUG) $X
+
+  - id: loomview-printstacktrace
+    languages: [kotlin]
+    severity: WARNING
+    message: >-
+      printStackTrace() は BuildConfig.DEBUG ガードを迂回して標準エラー（logcat）へ出力します。
+      「ログは debug 限定」の主張と食い違います。debug ガード付きのロガーに置き換えてください。
+    metadata:
+      claim: "ログ漏洩防止 (debug限定)"
+    pattern: $E.printStackTrace()
+
+  # ---------------------------------------------------------------------------
+  # 主張: 「文書同一性の比較（UrlPolicy.sameDocument）で他文書を許可しない」
+  # URLDecoder は application/x-www-form-urlencoded 用で '+' を空白にする。
+  # URI のパスには使うべきではなく、'a+b.html' と 'a b.html' が同一視される。
+  # ---------------------------------------------------------------------------
+  - id: loomview-urldecoder-plus-semantics
+    languages: [kotlin]
+    severity: WARNING
+    message: >-
+      URLDecoder.decode は '+' を空白に変換します。URI パスの比較・正規化には android.net.Uri.decode を
+      使ってください（UrlPolicy.normalize の同一文書判定が緩くなります）。
+    metadata:
+      claim: "遷移・サブリソース制限 (他文書を読ませない)"
+    pattern: URLDecoder.decode(...)
+
+  # ---------------------------------------------------------------------------
+  # 永続 URI 権限の棚卸し。exported な入口から Intent のフラグ次第で呼ばれる経路がある。
+  # 権限数には上限があり、古いものから押し出される（要動的検証）。
+  # ---------------------------------------------------------------------------
+  - id: loomview-persist-uri-permission
+    languages: [kotlin]
+    severity: INFO
+    message: >-
+      takePersistableUriPermission の呼び出しです。呼び出し元が exported Activity の Intent フラグに依存していないか、
+      永続権限の上限到達時に利用者の既存ファイルが失効しないかを確認してください。
+    metadata:
+      claim: "SAFインポートと永続権限"
+    pattern: $R.takePersistableUriPermission(...)
+
+  # ---------------------------------------------------------------------------
+  # 「リモート許可」フラグは UrlPolicy 以外で参照させない（debug 専用の抜け道が広がるのを防ぐ）
+  # ---------------------------------------------------------------------------
+  - id: loomview-allow-remote-flag-outside-policy
+    languages: [kotlin]
+    severity: ERROR
+    message: >-
+      BuildConfig.ALLOW_REMOTE_CONTENT は UrlPolicy 内でのみ参照する設計です。
+    paths:
+      exclude:
+        - "**/util/UrlPolicy.kt"
+    pattern: BuildConfig.ALLOW_REMOTE_CONTENT

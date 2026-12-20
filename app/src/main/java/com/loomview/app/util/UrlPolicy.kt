@@ -2,7 +2,6 @@ package com.loomview.app.util
 
 import android.net.Uri
 import com.loomview.app.BuildConfig
-import java.net.URLDecoder
 
 /**
  * Single place that decides which URLs Loomview's WebView may load.
@@ -68,7 +67,7 @@ object UrlPolicy {
         val cut = url.indexOfAny(charArrayOf('?', '#'))
         val base = if (cut >= 0) url.substring(0, cut) else url
         return try {
-            URLDecoder.decode(base, "UTF-8")
+            Uri.decode(base)
         } catch (_: IllegalArgumentException) {
             base // malformed percent-encoding: fall back to the raw string
         }
