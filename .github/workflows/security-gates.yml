@@ -165,3 +165,21 @@ jobs:
         with:
           fail-on-severity: high
           retry-on-snapshot-warnings: true
+
+  semgrep:
+    name: semgrep (loomview rules)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Install Semgrep (pinned)
+        run: pip install semgrep==1.190.0
+      - name: Rule tests
+        run: semgrep --test --metrics=off --disable-version-check .github/gates/semgrep/
+      - name: Scan app sources (ERROR findings fail the gate)
+        run: semgrep --config .github/gates/semgrep/loomview-android.yml --metrics=off --disable-version-check --error --severity ERROR app/src/main
+      - name: Scan app sources (all findings, informational)
+        if: always()
+        run: semgrep --config .github/gates/semgrep/loomview-android.yml --metrics=off --disable-version-check app/src/main || true
