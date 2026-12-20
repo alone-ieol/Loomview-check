@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.net.Uri
+import com.loomview.app.BuildConfig
 import android.os.BatteryManager
 import android.os.Bundle
 import android.os.SystemClock
@@ -333,7 +334,7 @@ class LoomviewLiveWallpaper : WallpaperService() {
                         )
                     }
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    if (BuildConfig.DEBUG) e.printStackTrace()
                 }
             }
         }
@@ -435,7 +436,7 @@ class LoomviewLiveWallpaper : WallpaperService() {
                 try {
                     presentation?.show()
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    if (BuildConfig.DEBUG) e.printStackTrace()
                 }
             }
         }
