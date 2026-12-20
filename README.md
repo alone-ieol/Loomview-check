@@ -47,8 +47,8 @@ If you're interested in the live wallpaper effect shown in the screenshots, it w
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/arclant/Loomview.git
-   cd Loomview
+   git clone https://github.com/alone-ieol/Loomview-check.git
+   cd Loomview-check
    ```
 
 2. Open the project in **Android Studio**.
@@ -110,6 +110,8 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md).
 Contributions, issues, and feature requests are welcome! Feel free to open an issue or submit a pull request.
 
 ## License
+
+This repository is a modified fork of [arclant/Loomview](https://github.com/arclant/Loomview). See [NOTICE](NOTICE) for attribution and a summary of changes.
 
 ```
 Copyright 2026 Loomview Contributors

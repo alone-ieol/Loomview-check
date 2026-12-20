@@ -1,0 +1,24 @@
+Loomview-check
+Copyright 2026 Loomview Contributors
+
+This product is a modified version of Loomview, originally developed at
+https://github.com/arclant/Loomview and licensed under the Apache License,
+Version 2.0. The original copyright and license notices are retained in
+the LICENSE file and in the source files.
+
+Modifications made in this fork (2026-12):
+- Security hardening: release builds no longer request the INTERNET
+  permission (debug manifest only); only content:// documents are loaded,
+  with https/file/javascript/intent URIs rejected at the viewer entry and
+  when setting a wallpaper; navigation and sub-resource loading are
+  restricted by UrlPolicy; file:// access is disabled in the WebView;
+  backup is disabled with all data-extraction domains excluded; debug
+  logging is debug-only and does not print URLs.
+- Renderer crash containment (onRenderProcessGone) and an unresponsive-page
+  watchdog that recreates the wallpaper WebView or closes the viewer.
+- FPS-cap script rewrite (multiple requestAnimationFrame loops, working
+  cancel), VirtualDisplay release/recreation fixes, and a guaranteed
+  back-press exit in the viewer.
+- CI: push/PR security gates, emulator dynamic-verification workflow,
+  APK build workflow, SHA-pinned actions, Gradle checksum verification,
+  and dependency verification metadata.
