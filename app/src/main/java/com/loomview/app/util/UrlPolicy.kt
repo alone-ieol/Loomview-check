@@ -66,10 +66,33 @@ object UrlPolicy {
     internal fun normalize(url: String): String {
         val cut = url.indexOfAny(charArrayOf('?', '#'))
         val base = if (cut >= 0) url.substring(0, cut) else url
-        return try {
-            Uri.decode(base)
-        } catch (_: IllegalArgumentException) {
-            base // malformed percent-encoding: fall back to the raw string
+        return percentDecode(base) ?: base // malformed percent-encoding: fall back to the raw string
+    }
+}
+
+/**
+ * Percent-decodes [value] as UTF-8 without treating '+' as a space (unlike
+ * java.net.URLDecoder, which is for form encoding and would conflate
+ * "a b.html" with "a+b.html"). Returns null on malformed percent-encoding.
+ * Pure JVM so UrlPolicy stays unit-testable without android.net.Uri.
+ */
+private fun percentDecode(value: String): String? {
+    if ('%' !in value) return value
+    val bytes = java.io.ByteArrayOutputStream(value.length)
+    var i = 0
+    while (i < value.length) {
+        val c = value[i]
+        if (c == '%') {
+            if (i + 2 >= value.length) return null
+            val hi = Character.digit(value[i + 1], 16)
+            val lo = Character.digit(value[i + 2], 16)
+            if (hi < 0 || lo < 0) return null
+            bytes.write(hi shl 4 or lo)
+            i += 3
+        } else {
+            bytes.write(c.toString().toByteArray(Charsets.UTF_8))
+            i++
         }
     }
+    return String(bytes.toByteArray(), Charsets.UTF_8)
 }
