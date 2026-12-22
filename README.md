@@ -1,24 +1,66 @@
 <div align="center">
 
-# Loomview
+# Loomview-check
 
-**A live wallpaper engine for Android that renders interactive HTML directly on your home screen.**
+**A security-hardened fork of [Loomview](https://github.com/arclant/Loomview) — the live wallpaper engine that renders interactive HTML on your Android home screen.**
 
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-brightgreen.svg)](https://developer.android.com/about/versions/oreo)
 [![Kotlin](https://img.shields.io/badge/Kotlin-1.9-purple.svg)](https://kotlinlang.org/)
+[![Security gates](https://github.com/alone-ieol/Loomview-check/actions/workflows/security-gates.yml/badge.svg)](https://github.com/alone-ieol/Loomview-check/actions/workflows/security-gates.yml)
 
 </div>
 
 ---
 
-## What is Loomview?
+## About this fork
 
-Loomview is an open-source Android live wallpaper app that lets you set **any HTML file** as your home screen wallpaper. If it runs in a browser, it runs on your wallpaper.
+[Loomview](https://github.com/arclant/Loomview) by arclant lets you set **any HTML file** as your home screen wallpaper — particles, WebGL shaders, canvas animations, touch-reactive scenes. If it runs in a browser, it runs on your wallpaper.
 
-- **Particles, WebGL shaders, canvas animations** — anything web-based works.
-- **Touch-reactive** — your wallpaper can receive and respond to finger touches.
-- **Fully offline** — files are loaded directly from your device via the Storage Access Framework. No cloud, no tracking. Release builds do not request the `INTERNET` permission, so a wallpaper cannot phone home (see [Security model](#security-model)).
+This fork keeps that idea and changes one assumption: **a wallpaper file is untrusted input.** Wallpapers are shared online, and the HTML you set may not be HTML you wrote. The upstream app was built for convenience; this fork is built so that a hostile or broken wallpaper file cannot reach the network, read other files, navigate away, or take the app down with it.
+
+The changes below came out of dynamic verification on emulators (Android 8.0 / 14 / 15, debug and release builds), not just code reading: each hardening measure targets behavior that was actually reproduced, and the verification harness that found it lives in this repository.
+
+## What's different from upstream
+
+### Security
+
+| Area | Upstream | This fork |
+|---|---|---|
+| Network | `INTERNET` permission declared in release builds | Release builds do not request `INTERNET` at all (debug manifest only), so the OS blocks every socket — including WebSocket / WebRTC |
+| What can be loaded | Viewer accepts arbitrary URIs (`https://`, `file://`, `javascript:`, …) via intents | Only local `content://` documents; everything else is refused at the viewer entry and when setting a wallpaper |
+| Navigation & sub-resources | Page can navigate and load freely | `UrlPolicy` confines the page to the loaded document; remote and `file://` sub-resources are blocked in the WebView |
+| File access | `file://` access enabled in the WebView | Disabled (`allowFileAccess=false`, including from file URLs) |
+| Backup | Enabled with default rules | Disabled, with all data-extraction domains (cloud backup and device transfer) excluded |
+| Logging | Full URLs and console output logged in release builds | Debug-only, and never prints URLs |
+
+### Stability
+
+- **Renderer crash containment** — if the WebView renderer dies (crash / out of memory), the viewer closes and the wallpaper reloads a bounded number of times instead of crashing the app or looping forever.
+- **Unresponsive-page watchdog** — a page stuck in a busy loop is detected by heartbeat; the wallpaper WebView is recreated (giving up after repeated hangs) and the viewer closes, instead of freezing silently.
+- **FPS-cap script rewrite** — multiple `requestAnimationFrame` loops are capped fairly and `cancelAnimationFrame` works.
+- **Wallpaper surface fixes** — VirtualDisplay release/recreation races that could leave a black wallpaper are handled; choosing a different file recovers after the watchdog has given up.
+- **Corruption tolerance** — a damaged settings store or a revoked file permission degrades to defaults / a placeholder instead of crashing.
+- **Guaranteed back-press exit** in the viewer.
+
+### Verification & CI
+
+- **Security gates on every push/PR** (plus a weekly run): build, Android Lint, CodeQL, custom Semgrep rules for the WebView/entry-point invariants, forbidden-pattern checks, and dependency review. A regression that reintroduces `INTERNET` in release or drops entry validation fails CI.
+- **Emulator dynamic-verification harness** (`verification/`, `loomview-verify` workflow): runs the app on Android 8.0 / 14 / 15 in debug and release, probes external communication, intent handling, file access, and crash behavior, and records logs and screenshots as artifacts.
+- **Supply-chain hardening**: GitHub Actions pinned by commit SHA, Gradle distribution checksum verification, and Gradle dependency verification metadata.
+- **APK build workflow** (`build-apk`) for producing installable builds from CI.
+
+## Features (from upstream)
+
+- 🌐 Renders HTML/CSS/JavaScript via the system WebView (Chromium), including WebGL
+- 👆 Touch-reactive wallpapers
+- 🎨 Built-in file browser with grid/list view, favorites, and recents
+- ⚙️ Render quality settings (Native / Standard / Saver) and FPS cap
+- 🔋 Auto-downgrade on low battery
+- 🌙 Light / Dark / System theme
+- 🌍 Multilingual (English, Traditional Chinese)
+- 🖼️ Gradient thumbnail previews in the system wallpaper picker
+- 📁 Files are picked via the Storage Access Framework — no storage permission required
 
 ## Screenshots
 
@@ -26,42 +68,58 @@ Loomview is an open-source Android live wallpaper app that lets you set **any HT
   <video src="https://github.com/user-attachments/assets/2c8be4f6-bcc0-4c2d-98bf-ebed70d5b130" width="200" autoplay loop muted playsinline></video>
 </div>
 
-If you're interested in the live wallpaper effect shown in the screenshots, it was created using another project of mine. Feel free to check it out: https://bokehdepthstudio.com
+*Demo video from the upstream project. The wallpaper shown was created with [Bokeh Depth Studio](https://bokehdepthstudio.com), another project by the upstream author.*
 
-## Features
+## Security model
 
-- 🌐 Renders HTML/CSS/JavaScript via the system WebView (Chromium)
-- 🎨 Built-in file browser with grid/list view, favorites, and recents
-- ⚙️ Render quality settings (Native / Standard / Saver) and FPS cap
-- 🔋 Auto-downgrade on low battery
-- 🌙 Light / Dark / System theme
-- 🌍 Multilingual (English, Traditional Chinese)
-- 🖼️ Gradient thumbnail previews in the system wallpaper picker
+Loomview runs **HTML/JavaScript that you did not write**, so the app is built around the assumption that a wallpaper file can be hostile.
+
+What this fork enforces:
+
+- **No network in release builds.** The `INTERNET` permission is only declared by the debug manifest, so the OS blocks every socket of a release build (including WebSocket / WebRTC, which `shouldInterceptRequest` cannot see). Remote `http(s)/ws(s)` sub-resources are additionally blocked in the WebView by `UrlPolicy`.
+- **Only `content://` documents are loaded.** The viewer activity is exported (it appears in "Open with"), so the incoming URI is re-validated: `https://`, `file://`, `javascript:`, `intent://` and friends are refused, both when opening a file and when setting it as the wallpaper.
+- **No navigation away from the loaded file.** A page cannot redirect the viewer or the wallpaper to another site, and cannot load `file://` or other `content://` documents as sub-resources.
+- **No native bridge, no device permissions.** There is no `addJavascriptInterface`; camera, microphone and location requests are denied; file access (`file://`) is disabled in the WebView.
+- **Renderer crashes and hangs are contained.** The viewer closes and the wallpaper reloads at most a few times before giving up, instead of crashing the app or looping.
+- **Debug logging is debug-only**, and never prints URLs. Backup is disabled.
+
+What it does **not** guarantee:
+
+- A page can still use CPU/GPU and battery. The FPS cap is cooperative (a page can bypass the `requestAnimationFrame` hook); the render-quality scale is enforced by the host.
+- Pages may autoplay audio, and a wallpaper receives the touch events that reach it.
+- The WebView itself is part of the system; keep *Android System WebView* / Chrome updated.
+
+Found a vulnerability? See [SECURITY.md](SECURITY.md) — please report privately.
+
+## Verification status
+
+Honest scope, so nobody has to guess:
+
+- **Verified in CI**: the app builds, unit tests pass, and the security gates above pass on every push to `main`.
+- **Verified on emulators** (Android 8.0 / 14 / 15): release builds hold no `INTERNET` permission; explicit intents with `https://` / `javascript:` / `file://` are refused with the viewer closing; SAF-imported HTML displays in the viewer.
+- **Not yet fully verified**: live-wallpaper behavior on real devices (watchdog recovery, touch forwarding, screen on/off), cross-file `content://` read attempts between imported files, and permission-gated Web APIs. These are tracked as open items, not silently assumed safe.
 
 ## Requirements
 
 - Android 8.0 (API 26) or higher
-- Android Studio Hedgehog or newer (to build from source)
+- To build: JDK 17 and Gradle 8.7 (this repository does not ship a Gradle wrapper; CI provisions Gradle directly and verifies its checksum)
 
 ## Building from Source
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/alone-ieol/Loomview-check.git
-   cd Loomview-check
-   ```
+```bash
+git clone https://github.com/alone-ieol/Loomview-check.git
+cd Loomview-check
+gradle :app:assembleDebug     # or :app:assembleRelease
+```
 
-2. Open the project in **Android Studio**.
+Or open the project in Android Studio and point it at a local Gradle 8.7 distribution.
 
-3. Let Gradle sync automatically.
+Notes:
 
-4. Click **Run ▶** to build and install on your device or emulator.
-
-> **Note:** The app uses the **Storage Access Framework (SAF)** — no `READ_EXTERNAL_STORAGE` permission is required. HTML files are picked via the system file picker.
+- The release build has **no signing configuration** in this repository; sign it with your own key before distributing. CI's `build-apk` workflow produces a debug APK and a throwaway-test-signed release APK for verification only.
+- For development, `gradle :app:assembleDebug -Ploomview.allowRemoteContent=true` allows remote sub-resources in a debug build (for example to load Eruda). Never ship such a build.
 
 ## Architecture
-
-Loomview is a **100% native Android** app built with modern Android best practices:
 
 | Layer | Technology |
 |---|---|
@@ -72,42 +130,20 @@ Loomview is a **100% native Android** app built with modern Android best practic
 | Image Loading | Coil |
 | File Access | Storage Access Framework (SAF) |
 
-## How the Wallpaper Engine Works
+### How the wallpaper engine works
 
 The core challenge is rendering a hardware-accelerated `WebView` (with WebGL support) inside a `WallpaperService`, which normally does not provide a window for hardware acceleration.
 
 Loomview solves this using the **`Presentation` + `VirtualDisplay` pattern**:
+
 1. A `VirtualDisplay` is created mirroring the physical screen dimensions.
 2. A `Presentation` window is attached to it, providing a proper hardware-accelerated `Window`.
 3. The `WebView` is hosted inside this `Presentation`, enabling full WebGL support.
 4. The rendered output flows from the `VirtualDisplay` to the wallpaper surface.
 
-## Security model
-
-Loomview runs **HTML/JavaScript that you did not write** (wallpapers are often shared online), so the app is built around the assumption that a wallpaper file can be hostile.
-
-What Loomview enforces:
-
-- **No network in release builds.** The `INTERNET` permission is only declared by the debug manifest, so the OS blocks every socket of a release build (including WebSocket / WebRTC). Remote `http(s)/ws(s)` sub-resources are additionally blocked in the WebView by `UrlPolicy`.
-- **Only `content://` documents are loaded.** The viewer activity is exported (it appears in "Open with"), so the incoming URI is re-validated: `https://`, `file://`, `javascript:`, `intent://` and friends are refused, both when opening a file and when setting it as the wallpaper.
-- **No navigation away from the loaded file.** A page cannot redirect the viewer or the wallpaper to another site, and cannot load `file://` or other `content://` documents as sub-resources.
-- **No native bridge, no device permissions.** There is no `addJavascriptInterface`; camera, microphone and location requests are denied; file access (`file://`) is disabled in the WebView.
-- **Renderer crashes are contained.** If the WebView renderer dies (crash / out of memory), the viewer closes and the wallpaper reloads at most a few times before giving up, instead of crashing the app or looping.
-- **Debug logging is debug-only**, and never prints URLs. Backup is disabled.
-
-What Loomview does **not** guarantee:
-
-- A page can still use CPU/GPU and battery. The FPS cap is cooperative (a page can bypass the `requestAnimationFrame` hook); the render-quality scale is enforced by the host.
-- Pages may autoplay audio, and a wallpaper receives the touch events that reach it.
-- The WebView itself is part of the system; keep *Android System WebView* / Chrome updated.
-
-For developers: `./gradlew assembleDebug -Ploomview.allowRemoteContent=true` allows remote sub-resources in a debug build (for example to load Eruda). Never ship such a build.
-
-Found a vulnerability? See [SECURITY.md](SECURITY.md).
-
 ## Contributing
 
-Contributions, issues, and feature requests are welcome! Feel free to open an issue or submit a pull request.
+Issues and pull requests about the hardening, verification harness, and CI gates are welcome here. For the core wallpaper engine and app features, please consider contributing to the [upstream project](https://github.com/arclant/Loomview) as well, so improvements reach both.
 
 ## License
 
