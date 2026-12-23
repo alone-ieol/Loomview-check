@@ -97,8 +97,9 @@ PYEOF
   adb shell input tap "$X" "$Y"
 }
 # import_file: real SAF flow. BrowserActivity -> Import -> picker -> file.
-# Picker strategy: filename on Recent first; else roots drawer -> Downloads;
-# else scroll and retry. Every stage is captured for post-hoc diagnosis.
+# Picker strategy (run #9: grid shows only ~6 files, filename taps mostly
+# missed): filename if visible, else picker Search by filename, else
+# roots -> Downloads with a scroll loop. Stages captured for diagnosis.
 import_file() { # $1 case $2 filename
   adb shell am force-stop "$PKG" || true; sleep 1; adb logcat -c || true
   adb shell am start -n "$PKG/.ui.browser.BrowserActivity" >>"$OUT/$1.stdout.txt" 2>&1 || true
@@ -107,14 +108,22 @@ import_file() { # $1 case $2 filename
   tap_node Import || adb shell input tap 720 1462
   sleep 3; capture "$1-picker1"
   if ! tap_node "$2"; then
-    tap_node "Show roots" || adb shell input tap 60 150
-    sleep 2; capture "$1-picker-roots"
-    tap_node Downloads || tap_node Download || true
-    sleep 2; capture "$1-picker-downloads"
-    if ! tap_node "$2"; then
-      adb shell input swipe 720 1800 720 700 300; sleep 2
+    if tap_node Search; then
+      sleep 2; adb shell input text "$2"; sleep 3; capture "$1-picker-search"
       tap_node "$2" || true
     fi
+  fi
+  # Still in picker? Fall back to Downloads + scroll loop.
+  adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1
+  adb pull /sdcard/window_dump.xml /tmp/window_dump.xml >/dev/null 2>&1 || true
+  if grep -q "Files in\|Open from" /tmp/window_dump.xml 2>/dev/null; then
+    tap_node "Show roots" || adb shell input tap 60 150
+    sleep 2; tap_node Downloads || tap_node Download || true; sleep 2
+    for i in 1 2 3 4 5 6; do
+      tap_node "$2" && break
+      adb shell input swipe 720 1900 720 600 300; sleep 2
+    done
+    capture "$1-picker-downloads"
   fi
   sleep 6; capture "$1"
 }
