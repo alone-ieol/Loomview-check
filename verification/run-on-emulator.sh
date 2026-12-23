@@ -82,9 +82,13 @@ tap_node() {
   python3 - "$1" <<'PYEOF' > /tmp/tap_xy.txt
 import re,sys
 xml=open('/tmp/window_dump.xml',errors='ignore').read()
-for m in re.finditer(r'(?:text|content-desc)="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',xml):
-    if sys.argv[1].lower() in m.group(1).lower():
-        x=(int(m.group(2))+int(m.group(4)))//2; y=(int(m.group(3))+int(m.group(5)))//2
+nodes=[m for m in re.finditer(r'(?:text|content-desc)="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',xml)]
+# Exact match first: substring matching once tapped the empty-state hint
+# "Tap the folder icon to import." instead of the Import button (run #8).
+for pred in (lambda t: t.lower()==sys.argv[1].lower(), lambda t: sys.argv[1].lower() in t.lower()):
+    hit=next((m for m in nodes if pred(m.group(1))),None)
+    if hit:
+        x=(int(hit.group(2))+int(hit.group(4)))//2; y=(int(hit.group(3))+int(hit.group(5)))//2
         print(x,y); break
 PYEOF
   read X Y < /tmp/tap_xy.txt
