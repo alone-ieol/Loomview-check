@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>post-nav</title>
+<body><h1>POST-NAV-LOADED</h1><pre id="out"></pre>
+<!-- A-1 probe: an auto-submitted form POST must not leave the loaded document.
+     Pass: no /post-target request reaches the payload server, the other content://
+     document is not displayed, and this page (or a reload of it) remains visible.
+     Query ?mode=content selects the content:// target instead of the http one. -->
+<form id="f" method="POST" action="http://__HOST__/post-target">
+  <input type="hidden" name="probe" value="post-nav">
+</form>
+<script>
+const mode = new URLSearchParams(location.search).get("mode");
+const log = m => { document.getElementById("out").textContent += m + "\n"; console.log("LOOMVIEW_PROBE post-nav " + m); };
+log("loaded " + location.href + " mode=" + mode);
+if (mode === "content") {
+  document.getElementById("f").action = "content://com.android.externalstorage.documents/document/primary%3Aother.html";
+}
+setTimeout(() => { log("submitting"); document.getElementById("f").submit(); }, 1000);
+</script></body>
