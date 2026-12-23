@@ -98,8 +98,9 @@ class LoomviewWebViewClient(
         if (request.isForMainFrame) {
             if (UrlPolicy.isAllowedMainFrameRequest(url, documentUrl)) return null
             debugLog("blocked main-frame request: scheme=${request.url.scheme} method=${request.method}")
-            restoreDocument(view)
-            return blockedResponse()
+            // 204 keeps the current document displayed (run #13: a 403 turned
+            // into an error page and the restore reload lost the race).
+            return WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }
         if (UrlPolicy.isAllowedSubresource(url, documentUrl)) return null
         debugLog("blocked subresource: scheme=${request.url.scheme}")
@@ -115,21 +116,6 @@ class LoomviewWebViewClient(
         ByteArrayInputStream(ByteArray(0)),
     )
 
-    /** Reloads the allowed document after a blocked main-frame navigation. Throttled so a page
-     *  that keeps POSTing away cannot turn the restore itself into a reload loop. */
-    private fun restoreDocument(view: WebView) {
-        val document = documentUrl ?: return
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - lastRestoreAtMs < RESTORE_THROTTLE_MS) return
-        lastRestoreAtMs = now
-        view.post {
-            view.stopLoading()
-            view.loadLoomviewDocument(Uri.parse(document))
-        }
-    }
-
-    @Volatile
-    private var lastRestoreAtMs: Long = 0
 
     /**
      * Returning true means the app handles the crash itself; per the WebView contract the callback must
