@@ -80,6 +80,25 @@ class UrlPolicyTest {
     }
 
     @Test
+    fun mainFrameRequest_postNavigationTargetsBlocked() {
+        // shouldOverrideUrlLoading is not called for POST, so the intercept layer must
+        // refuse these main-frame targets itself. Remote stays blocked regardless of
+        // ALLOW_REMOTE_CONTENT (that flag only relaxes sub-resources).
+        assertFalse(UrlPolicy.isAllowedMainFrameRequest("https://example.com/submit", doc))
+        assertFalse(UrlPolicy.isAllowedMainFrameRequest("http://10.0.2.2:8765/post-target", doc))
+        assertFalse(UrlPolicy.isAllowedMainFrameRequest("content://other.provider/document/1", doc))
+        assertFalse(UrlPolicy.isAllowedMainFrameRequest("file:///sdcard/other.html", doc))
+        assertFalse(UrlPolicy.isAllowedMainFrameRequest("https://example.com/submit", null))
+    }
+
+    @Test
+    fun mainFrameRequest_loadedDocumentAndAboutAllowed() {
+        assertTrue(UrlPolicy.isAllowedMainFrameRequest(doc, doc))
+        assertTrue(UrlPolicy.isAllowedMainFrameRequest("$doc?x=1#frag", doc))
+        assertTrue(UrlPolicy.isAllowedMainFrameRequest("about:blank", doc))
+    }
+
+    @Test
     fun schemeOf_parsesAndRejects() {
         assertEquals("https", UrlPolicy.schemeOf("HTTPS://example.com"))
         assertEquals("content", UrlPolicy.schemeOf("content://a/b"))
