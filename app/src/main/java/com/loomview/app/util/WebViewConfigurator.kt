@@ -19,6 +19,7 @@ import com.loomview.app.BuildConfig
 import java.io.ByteArrayInputStream
 
 private const val TAG = "LoomviewWebView"
+private const val RESTORE_THROTTLE_MS = 2_000L
 
 /** Logs only in debug builds, and never logs URLs (content:// URIs carry file names / document ids). */
 private fun debugLog(message: String) {
@@ -77,26 +78,58 @@ class LoomviewWebViewClient(
     }
 
     /**
-     * Blocks sub-resource requests that UrlPolicy does not allow. The main frame is never touched here:
-     * its source was already validated by [loadLoomviewDocument], and a false mismatch (URI encoding
-     * differences) must not be able to blank the page.
+     * Blocks requests that UrlPolicy does not allow. Sub-resources are judged by
+     * [UrlPolicy.isAllowedSubresource]; main-frame requests by
+     * [UrlPolicy.isAllowedMainFrameRequest]. The main frame must be judged here too because
+     * Android does not call [shouldOverrideUrlLoading] for POST navigations, so an
+     * auto-submitted form could otherwise leave the loaded document (remote site, or another
+     * content:// document) without any check. The legitimate document load passes because
+     * [loadLoomviewDocument] records [documentUrl] before loading and UrlPolicy compares
+     * documents tolerantly across percent-encoding differences.
+     *
+     * A blocked main-frame navigation would commit the 403 response as the new page, so the
+     * original document is restored on the UI thread instead of leaving a blank page.
      */
     override fun shouldInterceptRequest(
         view: WebView,
         request: WebResourceRequest,
     ): WebResourceResponse? {
-        if (request.isForMainFrame) return null
-        if (UrlPolicy.isAllowedSubresource(request.url.toString(), documentUrl)) return null
+        val url = request.url.toString()
+        if (request.isForMainFrame) {
+            if (UrlPolicy.isAllowedMainFrameRequest(url, documentUrl)) return null
+            debugLog("blocked main-frame request: scheme=${request.url.scheme} method=${request.method}")
+            restoreDocument(view)
+            return blockedResponse()
+        }
+        if (UrlPolicy.isAllowedSubresource(url, documentUrl)) return null
         debugLog("blocked subresource: scheme=${request.url.scheme}")
-        return WebResourceResponse(
-            "text/plain",
-            "utf-8",
-            403,
-            "Blocked",
-            emptyMap(),
-            ByteArrayInputStream(ByteArray(0)),
-        )
+        return blockedResponse()
     }
+
+    private fun blockedResponse(): WebResourceResponse = WebResourceResponse(
+        "text/plain",
+        "utf-8",
+        403,
+        "Blocked",
+        emptyMap(),
+        ByteArrayInputStream(ByteArray(0)),
+    )
+
+    /** Reloads the allowed document after a blocked main-frame navigation. Throttled so a page
+     *  that keeps POSTing away cannot turn the restore itself into a reload loop. */
+    private fun restoreDocument(view: WebView) {
+        val document = documentUrl ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastRestoreAtMs < RESTORE_THROTTLE_MS) return
+        lastRestoreAtMs = now
+        view.post {
+            view.stopLoading()
+            view.loadLoomviewDocument(Uri.parse(document))
+        }
+    }
+
+    @Volatile
+    private var lastRestoreAtMs: Long = 0
 
     /**
      * Returning true means the app handles the crash itself; per the WebView contract the callback must

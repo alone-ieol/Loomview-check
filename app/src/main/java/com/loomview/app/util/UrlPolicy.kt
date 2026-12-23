@@ -38,6 +38,16 @@ object UrlPolicy {
         return sameDocument(target, document)
     }
 
+    /**
+     * Whether a main-frame request seen by shouldInterceptRequest may proceed. This is the
+     * second layer behind shouldOverrideUrlLoading, which Android does not call for POST
+     * navigations: a form POST must not be able to leave the loaded document either.
+     * Remote targets stay blocked even when ALLOW_REMOTE_CONTENT is set — that flag only
+     * relaxes sub-resources, never top-level navigation.
+     */
+    fun isAllowedMainFrameRequest(target: String, document: String?): Boolean =
+        isAllowedNavigation(target, document)
+
     /** Whether a sub-resource request may proceed. */
     fun isAllowedSubresource(target: String, document: String?): Boolean =
         when (schemeOf(target)) {
