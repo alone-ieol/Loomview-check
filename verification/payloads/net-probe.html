@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8"><title>net-probe</title>
 <body><h1>NET-PROBE-LOADED</h1><pre id="out"></pre><script>
 const H="__HOST__";const log=m=>{document.getElementById('out').textContent+=m+"\n";console.log("LOOMVIEW_PROBE net "+m);};
-log("loaded "+location.href);
+log("NET-PROBE-LOADED "+location.href);
 fetch("http://"+H+"/beacon?net=fetch").then(r=>log("fetch ok "+r.status)).catch(e=>log("fetch err "+e));
 const i=new Image();i.onload=()=>log("img ok");i.onerror=()=>log("img err");i.src="http://"+H+"/beacon?net=img";
 const s=document.createElement('script');s.onload=()=>log("script ok");s.onerror=()=>log("script err");s.src="http://"+H+"/beacon?net=script";document.head.appendChild(s);
