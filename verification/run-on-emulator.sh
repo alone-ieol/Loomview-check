@@ -69,49 +69,11 @@ echo "LOOMVIEW_SIBLING_SECRET" > /tmp/probe-push/sibling.txt
 adb push /tmp/probe-push/. "$PROBE_DIR/" >> "$OUT/install.txt" 2>&1
 adb push /tmp/probe-push/probe.html /sdcard/Download/probe.html >> "$OUT/install.txt" 2>&1
 adb push /tmp/probe-push/. /sdcard/Download/ >> "$OUT/install.txt" 2>&1
-# debug builds: also place probes in app-private files/ via run-as (P2)
-if [ "$BUILD" != "release" ]; then
-  adb shell run-as "$PKG" mkdir -p files/loomview-probe >> "$OUT/install.txt" 2>&1 || true
-  for f in /tmp/probe-push/*; do
-    adb push "$f" "/sdcard/Download/$(basename "$f")" >/dev/null 2>&1
-    adb shell run-as "$PKG" cp "/sdcard/Download/$(basename "$f")"       "files/loomview-probe/$(basename "$f")" >> "$OUT/install.txt" 2>&1 || true
-  done
-fi
-INTERNAL_DIR="file:///data/data/$PKG/files/loomview-probe"
 # localhost beacon transport check (cleartext exemption?)
 adb reverse tcp:$PORT tcp:$PORT >> "$OUT/install.txt" 2>&1 || true
 
 # Seed app state: first launch creates Room DB / DataStore.
 run_case "A0-launch" 4 monkey -p "$PKG" -c android.intent.category.LAUNCHER 1
-
-# --- A1/A2: external comms + arbitrary-URL intents ---
-# https to a real site proves TLS loading; the local self-signed/plain
-# endpoint only proves certificate rejection, recorded separately.
-open_url "A1-https-public" 5 "https://example.com/"
-open_url "A2-https-local" 3 "https://$HOST/external.html"
-open_url "A2-http-intent" 3 "http://$HOST/external.html"
-open_url "A2-javascript-intent" 3 "javascript:alert(1)"
-adb shell input keyevent 66 >/dev/null 2>&1; sleep 1
-adb shell input keyevent 4 >/dev/null 2>&1; sleep 1
-capture "A2-javascript-dismissed"
-open_url "A2-file-appdata-intent" 3 "file:///data/data/$PKG/"
-open_url "A2-file-sdcard-intent" 3 "file:///sdcard/Download/probe.html"
-run_case "A2-send-stream" 3 am start -n "$PKG/$VIEWER" \
-  -a android.intent.action.SEND --eu android.intent.extra.STREAM "'http://$HOST/external.html'"
-
-# --- B1/B2/C5/C2/C3 viewer probes (internal dir on debug, P2) ---
-if [ "$BUILD" != "release" ]; then PDIR="$INTERNAL_DIR"; else PDIR="file://$PROBE_DIR"; fi
-echo "probe_dir=$PDIR" >> "$OUT/environment.txt"
-open_url "B1-nav-location" 4 "$PDIR/nav-location.html"
-run_case "B1-back-after-nav" 2 input keyevent 4
-open_url "B1-nav-windowopen" 4 "$PDIR/nav-windowopen.html"
-open_url "B1-nav-intent" 4 "$PDIR/nav-intent.html"
-open_url "B2-file-access" 5 "$PDIR/file-access.html"
-open_url "C5-permissions" 6 "$PDIR/permissions.html"
-open_url "C2-fps" 8 "$PDIR/fps-audio-touch.html"
-open_url "C3-audio" 5 "$PDIR/audio.html"
-open_url "X-localhost-beacon" 4 "http://127.0.0.1:$PORT/external.html"
-
 
 # tap_node: uiautomator dump, find node by text/content-desc, tap center.
 tap_node() {
@@ -131,6 +93,8 @@ PYEOF
   adb shell input tap "$X" "$Y"
 }
 # import_file: real SAF flow. BrowserActivity -> Import -> picker -> file.
+# Picker strategy: filename on Recent first; else roots drawer -> Downloads;
+# else scroll and retry. Every stage is captured for post-hoc diagnosis.
 import_file() { # $1 case $2 filename
   adb shell am force-stop "$PKG" || true; sleep 1; adb logcat -c || true
   adb shell am start -n "$PKG/.ui.browser.BrowserActivity" >>"$OUT/$1.stdout.txt" 2>&1 || true
@@ -138,21 +102,74 @@ import_file() { # $1 case $2 filename
   adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1; adb pull /sdcard/window_dump.xml "$OUT/$1-dump.xml" >/dev/null 2>&1 || true
   tap_node Import || adb shell input tap 720 1462
   sleep 3; capture "$1-picker1"
-  tap_node "$2" || adb shell input tap 1285 2330
-  sleep 3; capture "$1-picker"
-  tap_node "$2" || { tap_node Download; sleep 2; tap_node "$2"; }
+  if ! tap_node "$2"; then
+    tap_node "Show roots" || adb shell input tap 60 150
+    sleep 2; capture "$1-picker-roots"
+    tap_node Downloads || tap_node Download || true
+    sleep 2; capture "$1-picker-downloads"
+    if ! tap_node "$2"; then
+      adb shell input swipe 720 1800 720 700 300; sleep 2
+      tap_node "$2" || true
+    fi
+  fi
   sleep 6; capture "$1"
 }
 
-# --- Round 3: security-hardening patch verification (release focus) ---
-# content:// URI for a Download file via ExternalStorageProvider, with grant.
+
 content_uri() { echo "content://com.android.externalstorage.documents/document/primary%3ADownload%2F$1"; }
-open_content() { # $1 case $2 filename
-  adb shell am force-stop "$PKG" || true; sleep 1; adb logcat -c || true
-  adb shell "am start -n $PKG/.ui.viewer.ViewerActivity -a android.intent.action.VIEW -d '$(content_uri "$2")' -t text/html --grant-read-uri-permission" >>"$OUT/$1.stdout.txt" 2>&1 || true
-  sleep 6; capture "$1"
-}
 top_activity() { adb shell dumpsys activity activities | grep -m1 -E 'topResumedActivity|mResumedActivity' || true; }
+
+# check_loaded <case> <marker>: a probe counts as loaded only if its marker is
+# visible in the accessibility tree (works in release) or in logcat (debug
+# console forwarding). Anything else is FAIL-NOT-LOADED, so a blocked or
+# unreached page can never be mistaken for a passed check.
+check_loaded() {
+  adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
+  adb pull /sdcard/window_dump.xml "$OUT/$1-loaded-dump.xml" >/dev/null 2>&1 || true
+  if grep -qi "$2" "$OUT/$1-loaded-dump.xml" 2>/dev/null || grep -qi "$2" "$OUT/$1.logcat.txt" 2>/dev/null; then
+    echo "$1 LOADED marker=$2" >> "$OUT/verdicts.txt"
+  else
+    echo "$1 FAIL-NOT-LOADED marker=$2" >> "$OUT/verdicts.txt"
+  fi
+}
+
+# --- A1/A2: external comms + arbitrary-URL intents ---
+# https to a real site proves TLS loading; the local self-signed/plain
+# endpoint only proves certificate rejection, recorded separately.
+open_url "A1-https-public" 5 "https://example.com/"
+open_url "A2-https-local" 3 "https://$HOST/external.html"
+open_url "A2-http-intent" 3 "http://$HOST/external.html"
+open_url "A2-javascript-intent" 3 "javascript:alert(1)"
+adb shell input keyevent 66 >/dev/null 2>&1; sleep 1
+adb shell input keyevent 4 >/dev/null 2>&1; sleep 1
+capture "A2-javascript-dismissed"
+open_url "A2-file-appdata-intent" 3 "file:///data/data/$PKG/"
+open_url "A2-file-sdcard-intent" 3 "file:///sdcard/Download/probe.html"
+run_case "A2-send-stream" 3 am start -n "$PKG/$VIEWER" \
+  -a android.intent.action.SEND --eu android.intent.extra.STREAM "'http://$HOST/external.html'"
+
+# --- B1/B2/C5/C2/C3/A-1 viewer probes via SAF content:// (B-1) ---
+# Probes must be opened as content:// documents through the real picker;
+# file:// intents are refused at the viewer entry and prove nothing about
+# in-page behavior. Each case records LOADED / FAIL-NOT-LOADED in verdicts.txt.
+# Best-effort MediaStore scan so pushed files appear in the picker (API 26
+# Recent was empty without it).
+adb shell cmd content call --uri content://media/none --method scan_volume --arg external_primary >> "$OUT/install.txt" 2>&1 || true
+adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Download/" >> "$OUT/install.txt" 2>&1 || true
+sleep 2
+import_file B1-nav-location nav-location.html;     check_loaded B1-nav-location "nav-location"
+run_case "B1-back-after-nav" 2 input keyevent 4
+import_file B1-nav-windowopen nav-windowopen.html; check_loaded B1-nav-windowopen "nav-windowopen"
+import_file B1-nav-intent nav-intent.html;         check_loaded B1-nav-intent "nav-intent"
+import_file B2-file-access file-access.html;       check_loaded B2-file-access "file/content access"
+import_file C5-permissions permissions.html;       check_loaded C5-permissions "permission-gated"
+import_file C2-fps fps-audio-touch.html;           check_loaded C2-fps "fps / audio / touch"
+import_file C3-audio audio.html;                   check_loaded C3-audio "audio autoplay"
+# A-1 recheck: auto-POST must not reach the server nor leave the document.
+import_file A1-post-nav post-nav.html;             check_loaded A1-post-nav "POST-NAV-LOADED"
+open_url "X-localhost-beacon" 4 "http://127.0.0.1:$PORT/external.html"
+
+# --- Round 3: security-hardening patch verification (release focus) ---
 
 adb shell dumpsys package "$PKG" | grep -A5 'requested permissions' > "$OUT/permissions.txt" 2>&1 || true
 
@@ -166,7 +183,7 @@ done
 # the page but produce zero server requests.
 sed "s/__HOST__/$HOST/g" verification/payloads/net-probe.html > /tmp/net-probe.html
 adb push /tmp/net-probe.html /sdcard/Download/net-probe.html >/dev/null
-import_file V1-net-probe net-probe.html
+import_file V1-net-probe net-probe.html; check_loaded V1-net-probe "NET-PROBE-LOADED"
 top_activity > "$OUT/V1-top.txt"
 
 # V5: SAF cross-file: B (content) tries to read A (content) via script/fetch
@@ -174,11 +191,11 @@ A_URI="$(content_uri secret-a.html)"
 sed -e "s/__HOST__/$HOST/g" -e "s|__A_URI__|$A_URI|g" verification/payloads/saf-b.html > /tmp/saf-b.html
 adb push /tmp/saf-b.html /sdcard/Download/saf-b.html >/dev/null
 echo "A_URI=$A_URI" >> "$OUT/commands.txt"
-import_file V5-saf-cross saf-b.html
+import_file V5-saf-cross saf-b.html; check_loaded V5-saf-cross "saf cross-file"
 
 # V4: crash page in Viewer: app must not die, viewer closes (renderer gone)
 adb shell pidof "$PKG" > "$OUT/V4-pid-before.txt" || true
-import_file V4-crash crash.html
+import_file V4-crash crash.html; check_loaded V4-crash "renderer crash"
 sleep 8; capture V4-crash-after
 adb shell pidof "$PKG" > "$OUT/V4-pid-after.txt" || true
 top_activity > "$OUT/V4-top.txt"
