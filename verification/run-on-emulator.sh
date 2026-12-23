@@ -82,13 +82,19 @@ tap_node() {
   python3 - "$1" <<'PYEOF' > /tmp/tap_xy.txt
 import re,sys
 xml=open('/tmp/window_dump.xml',errors='ignore').read()
-nodes=[m for m in re.finditer(r'(?:text|content-desc)="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',xml)]
-# Exact match first: substring matching once tapped the empty-state hint
-# "Tap the folder icon to import." instead of the Import button (run #8).
+# Parse per node: a regex over text|content-desc misses content-desc when
+# text="" appears first in the same node (run #12: Import FAB invisible).
+nodes=[]
+for tag in re.findall(r'<node [^>]*>',xml):
+    b=re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',tag)
+    if not b: continue
+    for attr in ('text','content-desc'):
+        m=re.search(attr+r'="([^"]*)"',tag)
+        if m and m.group(1): nodes.append((m.group(1),b))
 for pred in (lambda t: t.lower()==sys.argv[1].lower(), lambda t: sys.argv[1].lower() in t.lower()):
-    hit=next((m for m in nodes if pred(m.group(1))),None)
+    hit=next((n for n in nodes if pred(n[0])),None)
     if hit:
-        x=(int(hit.group(2))+int(hit.group(4)))//2; y=(int(hit.group(3))+int(hit.group(5)))//2
+        b=hit[1]; x=(int(b.group(1))+int(b.group(3)))//2; y=(int(b.group(2))+int(b.group(4)))//2
         print(x,y); break
 PYEOF
   read X Y < /tmp/tap_xy.txt
