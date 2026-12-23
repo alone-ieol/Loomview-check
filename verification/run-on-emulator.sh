@@ -97,9 +97,22 @@ PYEOF
   adb shell input tap "$X" "$Y"
 }
 # import_file: real SAF flow. BrowserActivity -> Import -> picker -> file.
-# Picker strategy (run #9: grid shows only ~6 files, filename taps mostly
-# missed): filename if visible, else picker Search by filename, else
-# roots -> Downloads with a scroll loop. Stages captured for diagnosis.
+# Picker strategy (runs #8-#10): grid shows ~6 files and Search is not
+# reliably present, so switch to List view and scroll-search by filename;
+# if still in the picker, go roots -> Downloads and repeat.
+still_in_picker() {
+  adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || return 1
+  adb pull /sdcard/window_dump.xml /tmp/window_dump.xml >/dev/null 2>&1 || return 1
+  grep -q "documentsui" /tmp/window_dump.xml
+}
+scroll_find() { # $1 filename
+  tap_node "List view" || true; sleep 1
+  for i in 1 2 3 4 5 6 7 8; do
+    tap_node "$1" && return 0
+    adb shell input swipe 720 1900 720 600 300; sleep 2
+  done
+  tap_node "$1"
+}
 import_file() { # $1 case $2 filename
   adb shell am force-stop "$PKG" || true; sleep 1; adb logcat -c || true
   adb shell am start -n "$PKG/.ui.browser.BrowserActivity" >>"$OUT/$1.stdout.txt" 2>&1 || true
@@ -107,22 +120,12 @@ import_file() { # $1 case $2 filename
   adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1; adb pull /sdcard/window_dump.xml "$OUT/$1-dump.xml" >/dev/null 2>&1 || true
   tap_node Import || adb shell input tap 720 1462
   sleep 3; capture "$1-picker1"
-  if ! tap_node "$2"; then
-    if tap_node Search; then
-      sleep 2; adb shell input text "$2"; sleep 3; capture "$1-picker-search"
-      tap_node "$2" || true
-    fi
-  fi
-  # Still in picker? Fall back to Downloads + scroll loop.
-  adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1
-  adb pull /sdcard/window_dump.xml /tmp/window_dump.xml >/dev/null 2>&1 || true
-  if grep -q "Files in\|Open from" /tmp/window_dump.xml 2>/dev/null; then
+  scroll_find "$2" || true
+  if still_in_picker; then
     tap_node "Show roots" || adb shell input tap 60 150
-    sleep 2; tap_node Downloads || tap_node Download || true; sleep 2
-    for i in 1 2 3 4 5 6; do
-      tap_node "$2" && break
-      adb shell input swipe 720 1900 720 600 300; sleep 2
-    done
+    sleep 2; capture "$1-picker-roots"
+    tap_node Downloads || tap_node Download || true; sleep 2
+    scroll_find "$2" || true
     capture "$1-picker-downloads"
   fi
   sleep 6; capture "$1"
