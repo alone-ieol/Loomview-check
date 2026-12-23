@@ -118,7 +118,10 @@ import_file() { # $1 case $2 filename
   adb shell am start -n "$PKG/.ui.browser.BrowserActivity" >>"$OUT/$1.stdout.txt" 2>&1 || true
   sleep 4; capture "$1-browser"
   adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1; adb pull /sdcard/window_dump.xml "$OUT/$1-dump.xml" >/dev/null 2>&1 || true
-  tap_node Import || adb shell input tap 720 1462
+  # FAB may not be in the a11y tree immediately after launch (run #11:
+  # first import worked, later ones found no Import node). Retry, then
+  # fall back to FAB coordinates (bottom-right), not screen center.
+  for i in 1 2 3; do tap_node Import && break; sleep 2; done || adb shell input tap 1285 2322
   sleep 3; capture "$1-picker1"
   scroll_find "$2" || true
   if still_in_picker; then
