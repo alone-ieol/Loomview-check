@@ -108,15 +108,27 @@ class ViewerActivity : ComponentActivity() {
         }
 
         val rootLayout = object : FrameLayout(this) {
+            // C-1: decide the touch target at ACTION_DOWN and keep it until the
+            // finger lifts; showing the toolbar on DOWN must not steal MOVE/UP.
+            private var forwardingToWebView = false
             override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-                if (!toolbarVisibleState) {
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                    forwardingToWebView = !toolbarVisibleState
+                }
+                if (forwardingToWebView) {
                     // 工具列已隱藏：把事件轉發給 WebView 自己處理，
                     // 對任何 HTML 的觸控互動能力完整保留，不經過 Compose 這層。
                     // 手指按下的瞬間同時喚回工具列。
                     if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                         toolbarVisibleState = true
                     }
-                    return webViewUsable() && webView.dispatchTouchEvent(ev)
+                    val handled = webViewUsable() && webView.dispatchTouchEvent(ev)
+                    if (ev.actionMasked == MotionEvent.ACTION_UP ||
+                        ev.actionMasked == MotionEvent.ACTION_CANCEL
+                    ) {
+                        forwardingToWebView = false
+                    }
+                    return handled
                 }
                 // 工具列顯示中：交還標準分派流程，讓使用者能點擊工具列按鈕，
                 // 或點擊工具列以外的區域讓事件穿透到 WebView（標準 ViewGroup 行為）。

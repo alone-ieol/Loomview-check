@@ -34,11 +34,15 @@ class ViewerViewModel @Inject constructor(
      * 也讓 WebView 自己去面對載入失敗，App 邏輯層不介入判斷。
      */
     fun loadFile(uri: Uri, grantedPersistable: Boolean) {
-        _state.value = _state.value.copy(uri = uri, displayName = uri.lastPathSegment ?: "")
+        // C-2: reset per-file state so a previous file's favorite/metadata cannot leak.
+        _state.value = ViewerUiState(uri = uri, displayName = uri.lastPathSegment ?: "")
         viewModelScope.launch {
             repository.recordOpened(uri, grantedPersistable)
             val metadata = repository.queryFileMetadata(uri)
+            val entity = repository.findByUri(uri)
+            if (_state.value.uri != uri) return@launch
             _state.value = _state.value.copy(
+                isFavorite = entity?.isFavorite ?: false,
                 displayName = metadata.displayName,
                 sizeBytes = metadata.sizeBytes,
                 lastModifiedMillis = metadata.lastModifiedMillis,
