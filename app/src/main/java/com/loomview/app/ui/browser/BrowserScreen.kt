@@ -274,7 +274,7 @@ private fun FileCard(
             if (entity.isFavorite) {
                 Icon(
                     imageVector = Icons.Filled.Star,
-                    contentDescription = "已收藏",
+                    contentDescription = stringResource(R.string.cd_favorited),
                     tint = Color(0xFFFFC107),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -350,7 +350,7 @@ private fun FileList(
                     if (entity.isFavorite) {
                         Icon(
                             Icons.Filled.Star,
-                            contentDescription = "已收藏",
+                            contentDescription = stringResource(R.string.cd_favorited),
                             tint = Color(0xFFFFC107),
                         )
                     }
