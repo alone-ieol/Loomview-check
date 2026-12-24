@@ -89,7 +89,7 @@ fun BrowserScreen(
         },
     ) { padding ->
         Column(modifier = Modifier.padding(padding)) {
-            BrowserTabRow(selectedTab = selectedTab, onSelect = viewModel::selectTab)
+            BrowserTabRow(selectedTab = selectedTab, onSelect = { exitSelection(); viewModel.selectTab(it) })
 
             if (files.isEmpty()) {
                 EmptyState(modifier = Modifier.weight(1f), tab = selectedTab, onImportClick = onImportClick)
