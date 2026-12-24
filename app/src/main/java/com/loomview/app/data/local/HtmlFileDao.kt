@@ -30,6 +30,9 @@ interface HtmlFileDao {
     @Query("UPDATE html_files SET thumbnailPath = :thumbnailPath WHERE uriString = :uriString")
     suspend fun setThumbnailPath(uriString: String, thumbnailPath: String?)
 
+    @Query("UPDATE html_files SET thumbnailPath = NULL")
+    suspend fun clearAllThumbnailPaths()
+
     @Delete
     suspend fun delete(entity: HtmlFileEntity)
 
