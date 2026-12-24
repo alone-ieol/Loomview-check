@@ -8,7 +8,7 @@
     <string name="tab_all">全部</string>
     <string name="tab_recent">最近使用</string>
     <string name="tab_favorites">收藏</string>
-    <string name="empty_hint_all">目前沒有任何檔案，請點擊右下角資料夾圖示匯入 HTML 檔案。</string>
+    <string name="empty_hint_all">目前沒有任何檔案，請點擊右下角的「＋」按鈕匯入 HTML 檔案。</string>
     <string name="empty_hint_recent">沒有最近瀏覽的檔案。</string>
     <string name="empty_hint_favorites">還沒有任何收藏。</string>
     <string name="btn_import">匯入</string>
@@ -83,4 +83,6 @@
     <string name="error_permission_lost">已失去此檔案的存取權限，請重新選取。</string>
     <string name="error_wallpaper_no_permission">此檔案沒有長期存取權限，無法設為桌布，請先重新匯入。</string>
     <string name="error_renderer_crashed">此頁面發生異常，已關閉。</string>
+    <string name="cd_favorited">已收藏</string>
+    <string name="cd_back">返回</string>
 </resources>
