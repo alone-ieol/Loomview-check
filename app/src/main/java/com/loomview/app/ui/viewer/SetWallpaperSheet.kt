@@ -5,6 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,7 +31,7 @@ import kotlinx.coroutines.launch
 fun SetWallpaperSheet(
     uri: Uri,
     onDismiss: () -> Unit,
-    onApply: suspend (Uri) -> Unit,
+    onApply: suspend (Uri) -> Boolean,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -69,9 +70,12 @@ fun SetWallpaperSheet(
                 Button(
                     onClick = {
                         scope.launch {
-                            onApply(uri)
-                            launchSystemWallpaperPicker(context)
-                            onDismiss()
+                            if (onApply(uri)) {
+                                launchSystemWallpaperPicker(context)
+                                onDismiss()
+                            } else {
+                                Toast.makeText(context, R.string.error_wallpaper_no_permission, Toast.LENGTH_LONG).show()
+                            }
                         }
                     },
                     modifier = Modifier.weight(1f),
