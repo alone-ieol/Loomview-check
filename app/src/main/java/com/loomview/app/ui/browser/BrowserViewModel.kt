@@ -39,6 +39,8 @@ class BrowserViewModel @Inject constructor(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    fun canRead(uriString: String): Boolean = repository.canRead(android.net.Uri.parse(uriString))
+
     fun selectTab(tab: BrowserTab) {
         _selectedTab.value = tab
     }

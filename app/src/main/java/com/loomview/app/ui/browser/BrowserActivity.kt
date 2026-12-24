@@ -2,6 +2,8 @@ package com.loomview.app.ui.browser
 
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
+import com.loomview.app.R
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,7 +47,14 @@ class BrowserActivity : ComponentActivity() {
                     viewModel = viewModel,
                     onImportClick = { openDocumentLauncher.launch(arrayOf("text/html", "*/*")) },
                     onFileClick = { uriString ->
-                        openInViewer(android.net.Uri.parse(uriString), grantedPersistable = true)
+                        // A-3: a revoked/temporary grant must not open a dead viewer;
+                        // prompt reselection through the picker instead.
+                        if (viewModel.canRead(uriString)) {
+                            openInViewer(android.net.Uri.parse(uriString), grantedPersistable = true)
+                        } else {
+                            Toast.makeText(this, R.string.error_permission_lost, Toast.LENGTH_LONG).show()
+                            openDocumentLauncher.launch(arrayOf("text/html", "*/*"))
+                        }
                     },
                     onSettingsClick = {
                         startActivity(Intent(this, SettingsActivity::class.java))
