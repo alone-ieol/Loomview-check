@@ -107,7 +107,7 @@ class LoomviewLiveWallpaper : WallpaperService() {
          */
         private val watchdog = WebViewWatchdog(
             webViewProvider = { webView },
-            isActive = { shouldRender() && virtualDisplay != null && surfaceHolder.surface.isValid },
+            isActive = { shouldRender() && virtualDisplay != null && surfaceHolder.surface.isValid && !com.loomview.app.util.JsDialogState.isOpen },
             onHung = {
                 Log.e(TAG, "wallpaper page is unresponsive, restarting it")
                 handleRendererGone(hung = true)
