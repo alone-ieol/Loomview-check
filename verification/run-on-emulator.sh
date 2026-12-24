@@ -226,6 +226,19 @@ adb shell pidof "$PKG" > "$OUT/V4-pid-after.txt" || true
 top_activity > "$OUT/V4-top.txt"
 adb logcat -b crash -d > "$OUT/V4-crash-buffer.txt" 2>&1 || true
 
+# Section 4 verification: hung renderer + alert() vs watchdog.
+# Hang: marker, then while(true). Watchdog should close the viewer (~20s);
+# record top activity, app pid, and renderer CPU afterwards.
+import_file S4-hang hang.html; check_loaded S4-hang "HANG-LOADED"
+sleep 35; capture S4-hang-after
+top_activity > "$OUT/S4-hang-top.txt"
+adb shell pidof "$PKG" > "$OUT/S4-hang-pid.txt" || true
+adb shell top -b -n 1 -o PID,%CPU,CMDLINE > "$OUT/S4-hang-top-cpu.txt" 2>&1 || true
+# Alert: dialog left alone 35s; does the watchdog close the viewer?
+import_file S4-alert alert.html; check_loaded S4-alert "ALERT-LOADED"
+sleep 35; capture S4-alert-after
+top_activity > "$OUT/S4-alert-top.txt"
+
 # V3b: wallpaper regression attempt: explicit BrowserActivity, Import, pick
 # wp.html, then Menu (top-right) -> Set as Wallpaper -> Apply -> system UI.
 adb shell am force-stop "$PKG" || true; sleep 1
