@@ -1,0 +1,8 @@
+<!doctype html><html><head><meta charset="utf-8"><title>hang</title></head>
+<body><h1>hang probe</h1><pre id="out"></pre>
+<script>
+const log=m=>{document.getElementById('out').textContent+=m+"\n";console.log("LOOMVIEW_PROBE hang "+m);};
+log("HANG-LOADED");
+// Give the harness time to see the marker, then freeze the renderer main thread.
+setTimeout(()=>{ log("hanging now"); while(true){} }, 3000);
+</script></body></html>

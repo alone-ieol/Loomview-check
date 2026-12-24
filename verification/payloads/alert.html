@@ -1,0 +1,7 @@
+<!doctype html><html><head><meta charset="utf-8"><title>alert</title></head>
+<body><h1>alert probe</h1><pre id="out"></pre>
+<script>
+const log=m=>{document.getElementById('out').textContent+=m+"\n";console.log("LOOMVIEW_PROBE alert "+m);};
+log("ALERT-LOADED");
+setTimeout(()=>{ log("alerting now"); alert("loomview alert probe"); log("alert dismissed"); }, 2000);
+</script></body></html>
