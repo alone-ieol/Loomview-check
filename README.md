@@ -32,7 +32,7 @@ The changes below came out of dynamic verification on emulators (Android 8.0 / 1
 | Navigation & sub-resources | Page can navigate and load freely | `UrlPolicy` confines the page to the loaded document; remote and `file://` sub-resources are blocked in the WebView |
 | File access | `file://` access enabled in the WebView | Disabled (`allowFileAccess=false`, including from file URLs) |
 | Backup | Enabled with default rules | Disabled, with all data-extraction domains (cloud backup and device transfer) excluded |
-| Logging | Full URLs and console output logged in release builds | Debug-only, and never prints URLs |
+| Logging | Full URLs and console output logged in release builds | Debug-only; the app's own log lines do not include URLs (page console output is forwarded in debug builds) |
 
 ### Stability
 
@@ -45,9 +45,9 @@ The changes below came out of dynamic verification on emulators (Android 8.0 / 1
 
 ### Verification & CI
 
-- **Security gates on every push/PR** (plus a weekly run): build, Android Lint, CodeQL, custom Semgrep rules for the WebView/entry-point invariants, forbidden-pattern checks, and dependency review. A regression that reintroduces `INTERNET` in release or drops entry validation fails CI.
+- **Security gates on every push/PR** (plus a weekly run): build, Android Lint, CodeQL, custom Semgrep rules for the WebView/entry-point invariants, forbidden-pattern and required-validation checks, and dependency review (experimental, not yet a gate: the repository's Dependency graph is disabled, so its result is reference information only). A regression that reintroduces `INTERNET` in release or deletes entry/navigation validation fails CI.
 - **Emulator dynamic-verification harness** (`verification/`, `loomview-verify` workflow): runs the app on Android 8.0 / 14 / 15 in debug and release, probes external communication, intent handling, file access, and crash behavior, and records logs and screenshots as artifacts.
-- **Supply-chain hardening**: GitHub Actions pinned by commit SHA, Gradle distribution checksum verification, and Gradle dependency verification metadata.
+- **Supply-chain hardening**: GitHub Actions pinned by commit SHA, Gradle dependency verification metadata, and Gradle distribution checksum verification (explicitly checked in the `build-apk` workflow; `distributionSha256Sum` is also recorded in `gradle-wrapper.properties`).
 - **APK build workflow** (`build-apk`) for producing installable builds from CI.
 
 ## Features (from upstream)
@@ -81,7 +81,7 @@ What this fork enforces:
 - **No navigation away from the loaded file.** A page cannot redirect the viewer or the wallpaper to another site, and cannot load `file://` or other `content://` documents as sub-resources.
 - **No native bridge, no device permissions.** There is no `addJavascriptInterface`; camera, microphone and location requests are denied; file access (`file://`) is disabled in the WebView.
 - **Renderer crashes and hangs are contained.** The viewer closes and the wallpaper reloads at most a few times before giving up, instead of crashing the app or looping.
-- **Debug logging is debug-only**, and never prints URLs. Backup is disabled.
+- **Debug logging is debug-only**, and the app's own log lines do not include URLs. Backup is disabled, with all data-extraction domains (including `device_*`) excluded.
 
 What it does **not** guarantee:
 
@@ -96,13 +96,13 @@ Found a vulnerability? See [SECURITY.md](SECURITY.md) — please report privatel
 Honest scope, so nobody has to guess:
 
 - **Verified in CI**: the app builds, unit tests pass, and the security gates above pass on every push to `main`.
-- **Verified on emulators** (Android 8.0 / 14 / 15): release builds hold no `INTERNET` permission; explicit intents with `https://` / `javascript:` / `file://` are refused with the viewer closing; SAF-imported HTML displays in the viewer.
-- **Not yet fully verified**: live-wallpaper behavior on real devices (watchdog recovery, touch forwarding, screen on/off), cross-file `content://` read attempts between imported files, and permission-gated Web APIs. These are tracked as open items, not silently assumed safe.
+- **Verified on emulators** (Android 8.0 / 14 / 15, debug and release): release builds hold no `INTERNET` permission; explicit intents with `https://` / `javascript:` / `file://` are refused with the viewer closing; SAF-imported HTML displays in the viewer; a page's fetch/img/script/WebSocket attempts reach no server; POST navigation away from the loaded document is blocked and the document stays displayed; `file://` access to app internals and cross-file `content://` reads between imported files fail; clipboard/geolocation/getUserMedia are denied. (Picker automation is occasionally flaky on some emulator cells, so individual cells can miss probes; the results above are from cells where the probes loaded.)
+- **Not yet fully verified**: live-wallpaper behavior on real devices (watchdog recovery, touch forwarding, screen on/off) and wallpaper-mode probes generally. These are tracked as open items, not silently assumed safe.
 
 ## Requirements
 
 - Android 8.0 (API 26) or higher
-- To build: JDK 17 and Gradle 8.7 (this repository does not ship a Gradle wrapper; CI provisions Gradle directly and verifies its checksum)
+- To build: JDK 17 and Gradle 8.7 (this repository does not ship a Gradle wrapper; CI provisions Gradle directly; the `build-apk` workflow verifies its checksum)
 
 ## Building from Source
 
