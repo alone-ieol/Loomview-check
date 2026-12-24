@@ -202,7 +202,7 @@ fun WebView.applyLoomviewBaseSettings(
             if (BuildConfig.DEBUG) {
                 Log.d(
                     "LoomviewWebConsole",
-                    "${message.message()} [${message.sourceId()}:${message.lineNumber()}]",
+                    "${message.message()} [line ${message.lineNumber()}]",
                 )
             }
             return true

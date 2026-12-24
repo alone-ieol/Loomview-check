@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
+import android.util.Log
 import com.loomview.app.BuildConfig
 import android.webkit.WebView
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -108,7 +109,7 @@ class ThumbnailGenerator @Inject constructor(
                 fallbackSoftwareCapture(uri, webView, bitmap, onComplete)
             }
         } catch (e: Exception) {
-            if (BuildConfig.DEBUG) e.printStackTrace()
+            if (BuildConfig.DEBUG) Log.d("LoomviewThumbnail", "thumbnail failed: ${e.javaClass.simpleName}")
             onComplete(null)
         }
     }
@@ -121,7 +122,7 @@ class ThumbnailGenerator @Inject constructor(
             webView.draw(canvas)
             saveBitmapAsync(uri, bitmap, onComplete)
         } catch (e: Exception) {
-            if (BuildConfig.DEBUG) e.printStackTrace()
+            if (BuildConfig.DEBUG) Log.d("LoomviewThumbnail", "thumbnail failed: ${e.javaClass.simpleName}")
             bitmap.recycle()
             onComplete(null)
         }
@@ -136,7 +137,7 @@ class ThumbnailGenerator @Inject constructor(
                 }
                 kotlinx.coroutines.withContext(Dispatchers.Main) { onComplete(file.absolutePath) }
             } catch (e: Exception) {
-                if (BuildConfig.DEBUG) e.printStackTrace()
+                if (BuildConfig.DEBUG) Log.d("LoomviewThumbnail", "thumbnail failed: ${e.javaClass.simpleName}")
                 kotlinx.coroutines.withContext(Dispatchers.Main) { onComplete(null) }
             } finally {
                 bitmap.recycle()
