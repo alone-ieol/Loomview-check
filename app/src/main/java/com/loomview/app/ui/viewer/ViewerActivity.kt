@@ -81,7 +81,7 @@ class ViewerActivity : ComponentActivity() {
      */
     private val watchdog = WebViewWatchdog(
         webViewProvider = { if (webViewUsable()) webView else null },
-        isActive = { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) },
+        isActive = { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !com.loomview.app.util.JsDialogState.isOpen },
         onHung = { handleRendererGone() },
     )
 
