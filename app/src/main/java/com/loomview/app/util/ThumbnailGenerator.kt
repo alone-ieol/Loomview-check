@@ -66,7 +66,7 @@ class ThumbnailGenerator @Inject constructor(
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val location = IntArray(2)
-                webView.getLocationInWindow(location)
+                webView.getLocationOnScreen(location) // PixelCopy rect is in screen coordinates; window coords would offset it
                 
                 // 計算 WebView 在 Window 內的真實邊界
                 val windowRect = android.graphics.Rect()
