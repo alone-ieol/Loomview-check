@@ -80,5 +80,7 @@
 
     <!-- Errors -->
     <string name="error_unsupported_source">只能開啟本機的 HTML 檔案。</string>
+    <string name="error_permission_lost">已失去此檔案的存取權限，請重新選取。</string>
+    <string name="error_wallpaper_no_permission">此檔案沒有長期存取權限，無法設為桌布，請先重新匯入。</string>
     <string name="error_renderer_crashed">此頁面發生異常，已關閉。</string>
 </resources>
