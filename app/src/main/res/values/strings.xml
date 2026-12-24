@@ -80,5 +80,7 @@
 
     <!-- Errors -->
     <string name="error_unsupported_source">Only local HTML files can be opened.</string>
+    <string name="error_permission_lost">Access to this file was lost. Please select it again.</string>
+    <string name="error_wallpaper_no_permission">This file has no permanent access permission, so it cannot be set as wallpaper. Please re-import it first.</string>
     <string name="error_renderer_crashed">The page stopped working and was closed.</string>
 </resources>
