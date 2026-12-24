@@ -65,6 +65,8 @@ class HtmlFileRepository @Inject constructor(
         )
     }
 
+    suspend fun findByUri(uri: Uri): HtmlFileEntity? = dao.findByUri(uri.toString())
+
     suspend fun setThumbnailPath(uri: Uri, path: String) {
         dao.setThumbnailPath(uri.toString(), path)
     }
@@ -82,8 +84,12 @@ class HtmlFileRepository @Inject constructor(
     }
 
     /** 設定頁「清除快取」按鈕呼叫：刪除所有縮圖檔案，並清空資料庫裡的路徑欄位。 */
+    private val cacheScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     fun clearThumbnailCache() {
         thumbnailGenerator.clearCache()
+        // C-5: also clear the DB paths, or the list keeps pointing at deleted files.
+        cacheScope.launch { dao.clearAllThumbnailPaths() }
     }
 
     fun thumbnailCacheSizeBytes(): Long = thumbnailGenerator.cacheSizeBytes()
