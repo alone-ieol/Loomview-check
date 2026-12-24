@@ -41,7 +41,7 @@ fun ViewerOverlay(
     onToolbarTimeout: () -> Unit,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
-    onApplyWallpaper: suspend (Uri) -> Unit,
+    onApplyWallpaper: suspend (Uri) -> Boolean,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var showWallpaperSheet by remember { mutableStateOf(false) }
