@@ -379,7 +379,11 @@ class LoomviewLiveWallpaper : WallpaperService() {
             
             val scaledEvent = MotionEvent.obtain(event)
             if (currentScale != 1.0f) {
-                scaledEvent.setLocation(event.x * currentScale, event.y * currentScale)
+                // C-4: transform every pointer, not just the first (setLocation
+                // only moves pointer 0, so multi-touch coordinates drifted).
+                val matrix = android.graphics.Matrix()
+                matrix.setScale(currentScale, currentScale)
+                scaledEvent.transform(matrix)
             }
             // 轉發觸控事件給 WebView，讓 HTML 能接收互動
             webView?.dispatchTouchEvent(scaledEvent)
