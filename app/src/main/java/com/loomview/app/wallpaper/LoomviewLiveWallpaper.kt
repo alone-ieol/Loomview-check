@@ -364,7 +364,7 @@ class LoomviewLiveWallpaper : WallpaperService() {
                         )
                     }
                 } catch (e: Exception) {
-                    if (BuildConfig.DEBUG) e.printStackTrace()
+                    if (BuildConfig.DEBUG) Log.d(TAG, "wallpaper operation failed: ${e.javaClass.simpleName}")
                 }
             }
         }
@@ -473,7 +473,7 @@ class LoomviewLiveWallpaper : WallpaperService() {
                 try {
                     presentation?.show()
                 } catch (e: Exception) {
-                    if (BuildConfig.DEBUG) e.printStackTrace()
+                    if (BuildConfig.DEBUG) Log.d(TAG, "wallpaper operation failed: ${e.javaClass.simpleName}")
                     Unit
                 }
             }
