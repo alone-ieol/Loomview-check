@@ -120,6 +120,18 @@ class HtmlFileRepository @Inject constructor(
             addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
 
+    /** True if this URI can still be read (persisted grant, or a live temporary grant). */
+    fun canRead(uri: Uri): Boolean =
+        hasPersistedPermission(uri) || try {
+            resolver.openInputStream(uri)?.use { true } ?: false
+        } catch (_: Exception) {
+            false
+        }
+
+    /** True only for a persisted grant; wallpaper needs this to survive reboot. */
+    fun hasPersistedPermission(uri: Uri): Boolean =
+        resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission }
+
     private fun tryTakePersistablePermission(uri: Uri): Boolean =
         try {
             resolver.takePersistableUriPermission(
