@@ -25,6 +25,12 @@ android {
     }
 
     buildTypes {
+        // Verification-only variant (N-4): like debug, plus cleartext to the
+        // emulator host for positive-control probes. Never distribute.
+        create("verify") {
+            initWith(getByName("debug"))
+            matchingFallbacks += listOf("debug")
+        }
         release {
             isMinifyEnabled = false
             // proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
