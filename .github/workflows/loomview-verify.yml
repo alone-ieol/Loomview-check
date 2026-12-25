@@ -18,11 +18,12 @@ jobs:
         with:
           gradle-version: '8.7'
       - name: Build debug and release
-        run: gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease --no-daemon
+        run: gradle :app:testDebugUnitTest :app:assembleDebug :app:assembleRelease :app:assembleVerify --no-daemon
       - name: Collect APKs, sign release with a CI debug key, dump permissions
         run: |
           mkdir -p out
           cp app/build/outputs/apk/debug/app-debug.apk out/app-debug.apk
+          cp app/build/outputs/apk/verify/app-verify.apk out/app-verify.apk
           # Release has no signingConfig, so assembleRelease is unsigned and
           # cannot be installed. Sign it with a throwaway CI key purely so
           # the emulator can install it; this is not a distribution signature.
@@ -52,6 +53,11 @@ jobs:
       matrix:
         api-level: [26, 34, 35]
         build-type: [debug, release]
+        include:
+          # N-4 positive-control cell: cleartext to 10.0.2.2 allowed at OS
+          # level, UrlPolicy must still block (see app/src/verify).
+          - api-level: 35
+            build-type: verify
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
