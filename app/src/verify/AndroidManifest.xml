@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- VERIFICATION BUILDS ONLY (N-4): never ship this variant. INTERNET plus
+         cleartext to the emulator host (10.0.2.2) only, so probes have a
+         positive control: if UrlPolicy/intercept blocking is removed, traffic
+         reaches the test server and is recorded. UrlPolicy still blocks. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application
+        android:networkSecurityConfig="@xml/network_security_verify"
+        tools:replace="android:usesCleartextTraffic" />
+</manifest>
