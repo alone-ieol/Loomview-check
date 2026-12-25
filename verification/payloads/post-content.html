@@ -1,0 +1,11 @@
+<!doctype html><html><head><meta charset="utf-8"><title>post-content</title></head>
+<body><h1>POST-CONTENT-LOADED</h1><pre id="out"></pre>
+<!-- N-6 probe: auto-POST to another content:// document must not display it.
+     __A_URI__ is substituted by the runner with secret-a.html's content URI. -->
+<form id="f" method="POST" action="__A_URI__">
+  <input type="hidden" name="probe" value="post-content">
+</form>
+<script>
+console.log("LOOMVIEW_PROBE post-content loaded");
+setTimeout(()=>document.getElementById('f').submit(), 1500);
+</script></body></html>
