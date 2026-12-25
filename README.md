@@ -45,7 +45,7 @@ The changes below came out of dynamic verification on emulators (Android 8.0 / 1
 
 ### Verification & CI
 
-- **Security gates on every push/PR** (plus a weekly run): build, Android Lint, CodeQL, custom Semgrep rules for the WebView/entry-point invariants, forbidden-pattern and required-validation checks, and dependency review (experimental, not yet a gate: the repository's Dependency graph is disabled, so its result is reference information only). A regression that reintroduces `INTERNET` in release or deletes entry/navigation validation fails CI.
+- **Security gates on every push/PR** (plus a weekly run): build, Android Lint, CodeQL, custom Semgrep rules for the WebView/entry-point invariants, forbidden-pattern and required-validation checks, and dependency review. A regression that reintroduces `INTERNET` in release or deletes entry/navigation validation fails CI.
 - **Emulator dynamic-verification harness** (`verification/`, `loomview-verify` workflow): runs the app on Android 8.0 / 14 / 15 in debug and release, probes external communication, intent handling, file access, and crash behavior, and records logs and screenshots as artifacts.
 - **Supply-chain hardening**: GitHub Actions pinned by commit SHA, Gradle dependency verification metadata, and Gradle distribution checksum verification (explicitly checked in the `build-apk` workflow; `distributionSha256Sum` is also recorded in `gradle-wrapper.properties`).
 - **APK build workflow** (`build-apk`) for producing installable builds from CI.
