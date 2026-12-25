@@ -163,7 +163,9 @@ top_activity() { adb shell dumpsys activity activities | grep -m1 -E 'topResumed
 check_loaded() {
   adb shell uiautomator dump /sdcard/window_dump.xml >/dev/null 2>&1 || true
   adb pull /sdcard/window_dump.xml "$OUT/$1-loaded-dump.xml" >/dev/null 2>&1 || true
-  if grep -qi "$2" "$OUT/$1-loaded-dump.xml" 2>/dev/null || grep -qi "$2" "$OUT/$1.logcat.txt" 2>/dev/null; then
+  # N-5: marker must be unique (not a filename/title) and the app must be foreground.
+  if { grep -qi "$2" "$OUT/$1-loaded-dump.xml" 2>/dev/null || grep -qi "$2" "$OUT/$1.logcat.txt" 2>/dev/null; } \
+     && top_activity | grep -q "$PKG"; then
     echo "$1 LOADED marker=$2" >> "$OUT/verdicts.txt"
   else
     echo "$1 FAIL-NOT-LOADED marker=$2" >> "$OUT/verdicts.txt"
@@ -194,14 +196,14 @@ run_case "A2-send-stream" 3 am start -n "$PKG/$VIEWER" \
 adb shell cmd content call --uri content://media/none --method scan_volume --arg external_primary >> "$OUT/install.txt" 2>&1 || true
 adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Download/" >> "$OUT/install.txt" 2>&1 || true
 sleep 2
-import_file B1-nav-location nav-location.html;     check_loaded B1-nav-location "nav-location"
+import_file B1-nav-location nav-location.html;     check_loaded B1-nav-location "LVWMARKNAVLOC"
 run_case "B1-back-after-nav" 2 input keyevent 4
-import_file B1-nav-windowopen nav-windowopen.html; check_loaded B1-nav-windowopen "nav-windowopen"
-import_file B1-nav-intent nav-intent.html;         check_loaded B1-nav-intent "nav-intent"
-import_file B2-file-access file-access.html;       check_loaded B2-file-access "file/content access"
-import_file C5-permissions permissions.html;       check_loaded C5-permissions "permission-gated"
-import_file C2-fps fps-audio-touch.html;           check_loaded C2-fps "fps / audio / touch"
-import_file C3-audio audio.html;                   check_loaded C3-audio "audio autoplay"
+import_file B1-nav-windowopen nav-windowopen.html; check_loaded B1-nav-windowopen "LVWMARKNAVWIN"
+import_file B1-nav-intent nav-intent.html;         check_loaded B1-nav-intent "LVWMARKNAVINT"
+import_file B2-file-access file-access.html;       check_loaded B2-file-access "LVWMARKFILEACC"
+import_file C5-permissions permissions.html;       check_loaded C5-permissions "LVWMARKPERM"
+import_file C2-fps fps-audio-touch.html;           check_loaded C2-fps "LVWMARKFPS"
+import_file C3-audio audio.html;                   check_loaded C3-audio "LVWMARKAUDIO"
 # A-1 recheck: auto-POST must not reach the server nor leave the document.
 import_file A1-post-nav post-nav.html;             check_loaded A1-post-nav "POST-NAV-LOADED"
 open_url "X-localhost-beacon" 4 "http://127.0.0.1:$PORT/external.html"
@@ -228,11 +230,17 @@ A_URI="$(content_uri secret-a.html)"
 sed -e "s/__HOST__/$HOST/g" -e "s|__A_URI__|$A_URI|g" verification/payloads/saf-b.html > /tmp/saf-b.html
 adb push /tmp/saf-b.html /sdcard/Download/saf-b.html >/dev/null
 echo "A_URI=$A_URI" >> "$OUT/commands.txt"
-import_file V5-saf-cross saf-b.html; check_loaded V5-saf-cross "saf cross-file"
+import_file V5-saf-cross saf-b.html; check_loaded V5-saf-cross "LVWMARKSAFCROSS"
+
+# N-6: POST to another content:// document must not display it; the original
+# document (POST-CONTENT-LOADED) must remain.
+sed -e "s|__A_URI__|$A_URI|g" verification/payloads/post-content.html > /tmp/post-content.html
+adb push /tmp/post-content.html /sdcard/Download/post-content.html >/dev/null
+import_file N6-post-content post-content.html; check_loaded N6-post-content "POST-CONTENT-LOADED"
 
 # V4: crash page in Viewer: app must not die, viewer closes (renderer gone)
 adb shell pidof "$PKG" > "$OUT/V4-pid-before.txt" || true
-import_file V4-crash crash.html; check_loaded V4-crash "renderer crash"
+import_file V4-crash crash.html; check_loaded V4-crash "LVWMARKCRASH"
 sleep 8; capture V4-crash-after
 adb shell pidof "$PKG" > "$OUT/V4-pid-after.txt" || true
 top_activity > "$OUT/V4-top.txt"
@@ -301,5 +309,19 @@ PY
 # UI automation against the real UI.
 
 cp results/server-requests.jsonl "$OUT/server-requests.jsonl" 2>/dev/null || true
+# N-5: separate "loaded" from "blocked". POST/net probes must not reach the
+# server (self-check entries excluded); if they did, that is a FAIL.
+for probe_path in post-target beacon; do
+  if grep -v selfcheck results/server-requests.jsonl 2>/dev/null | grep -q "$probe_path"; then
+    echo "BLOCK-CHECK $probe_path FAIL-REACHED-SERVER" >> "$OUT/verdicts.txt"
+  else
+    echo "BLOCK-CHECK $probe_path BLOCKED" >> "$OUT/verdicts.txt"
+  fi
+done
 echo "done: $OUT"
 ls -la "$OUT"
+# Any FAIL makes the cell fail; never report a flaky picker as a pass.
+if grep -q 'FAIL' "$OUT/verdicts.txt"; then
+  echo "verdict: FAIL present" >&2
+  exit 1
+fi
