@@ -56,6 +56,18 @@ SERVER_PID=$!
 trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
 sleep 1
 HOST="10.0.2.2:$PORT"
+# N-3 self-check: the server must record both GET and POST, or every
+# "nothing reached the server" verdict below is vacuous. Fail the run.
+curl -s "http://127.0.0.1:$PORT/selfcheck-get" >/dev/null || true
+curl -s -X POST -d selfcheck=1 "http://127.0.0.1:$PORT/selfcheck-post" >/dev/null || true
+sleep 1
+if ! grep -q 'selfcheck-get' results/server-requests.jsonl 2>/dev/null || \
+   ! grep -q '"POST".*selfcheck-post' results/server-requests.jsonl 2>/dev/null; then
+  echo "SERVER SELF-CHECK FAILED: GET/POST not recorded" >> "$OUT/verdicts.txt"
+  echo "server self-check failed" >&2
+  exit 1
+fi
+echo "server self-check ok (GET+POST recorded)" >> "$OUT/verdicts.txt"
 PROBE_DIR="/sdcard/Android/data/$PKG/files/loomview-probe"
 
 # Place probe pages on shared storage with __HOST__ resolved, plus siblings.
