@@ -235,7 +235,7 @@ top_activity > "$OUT/S4-hang-top.txt"
 adb shell pidof "$PKG" > "$OUT/S4-hang-pid.txt" || true
 adb shell top -b -n 1 -o PID,%CPU,CMDLINE > "$OUT/S4-hang-top-cpu.txt" 2>&1 || true
 # Alert: dialog left alone 35s; does the watchdog close the viewer?
-import_file S4-alert alert.html; check_loaded S4-alert "ALERT-LOADED"
+import_file S4-alert alert.html; check_loaded S4-alert "alert dismissed"
 sleep 35; capture S4-alert-after
 top_activity > "$OUT/S4-alert-top.txt"
 
