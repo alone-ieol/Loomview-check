@@ -130,9 +130,8 @@ jobs:
   # --- experimental: needs "Dependency graph" enabled in the repository settings ---------------------
   # GitHub cannot read build.gradle.kts statically, so the resolved dependencies are submitted by Gradle.
   dependency-graph:
-    name: dependency graph (experimental)
+    name: dependency graph
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 20
     if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     permissions:
@@ -153,9 +152,8 @@ jobs:
         run: gradle :app:dependencies --no-daemon > /dev/null
 
   dependency-review:
-    name: dependency review (experimental)
+    name: dependency review
     runs-on: ubuntu-latest
-    continue-on-error: true
     needs: dependency-graph
     if: github.event_name == 'pull_request'
     permissions:
