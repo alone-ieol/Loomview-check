@@ -65,20 +65,16 @@ class ThumbnailGenerator @Inject constructor(
             val bitmap = Bitmap.createBitmap(thumbWidth, thumbHeight, Bitmap.Config.ARGB_8888)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                // PixelCopy.request(window, rect) takes window coordinates (N-2).
                 val location = IntArray(2)
-                webView.getLocationOnScreen(location) // PixelCopy rect is in screen coordinates; window coords would offset it
-                
-                // 計算 WebView 在 Window 內的真實邊界
-                val windowRect = android.graphics.Rect()
-                window.decorView.getWindowVisibleDisplayFrame(windowRect)
-                
+                webView.getLocationInWindow(location)
+                val decor = window.decorView
                 val rect = android.graphics.Rect(
-                    Math.max(location[0], windowRect.left),
-                    Math.max(location[1], windowRect.top),
-                    Math.min(location[0] + width, windowRect.right),
-                    Math.min(location[1] + height, windowRect.bottom)
+                    Math.max(location[0], 0),
+                    Math.max(location[1], 0),
+                    Math.min(location[0] + width, decor.width),
+                    Math.min(location[1] + height, decor.height)
                 )
-                
                 if (rect.width() <= 0 || rect.height() <= 0) {
                     fallbackSoftwareCapture(uri, webView, bitmap, onComplete)
                     return

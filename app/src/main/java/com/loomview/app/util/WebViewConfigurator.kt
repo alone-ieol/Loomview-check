@@ -22,15 +22,6 @@ import java.io.ByteArrayInputStream
 
 private const val TAG = "LoomviewWebView"
 
-/**
- * True while a JS dialog (alert/confirm/prompt) is on screen. The page's main
- * thread is legitimately blocked then, so watchdogs must treat it as inactive
- * instead of declaring a hang (verified on emulator: alert() left alone closed
- * the viewer). Process-wide is fine: only one document is interactive at a time.
- */
-object JsDialogState {
-    @Volatile var isOpen: Boolean = false
-}
 private const val RESTORE_THROTTLE_MS = 2_000L
 
 /** Logs only in debug builds, and never logs URLs (content:// URIs carry file names / document ids). */
@@ -222,55 +213,33 @@ fun WebView.applyLoomviewBaseSettings(
 
         // Explicit deny (this is also the default when the app lacks the Android permission, but an
         // explicit refusal keeps it that way if camera/mic permissions are ever added to the manifest).
-        // JS dialogs block the page main thread; mark them so the watchdog pauses.
-        // We show our own dialog so we know exactly when it closes.
-        override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean =
-            showJsDialog(view, message, result, confirmOnly = true)
+        // JS dialogs are suppressed (N-1): showing them blocks the page main
+        // thread, which either traps the user in an alert loop or forces the
+        // watchdog to pause (and a stuck pause disables hang detection).
+        // Answer immediately instead: alert/beforeunload confirm, confirm/
+        // prompt cancel. A wallpaper has no user to answer anyway.
+        override fun onJsAlert(view: WebView, url: String, message: String, result: JsResult): Boolean {
+            result.confirm()
+            return true
+        }
 
-        override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean =
-            showJsDialog(view, message, result, confirmOnly = false)
+        override fun onJsConfirm(view: WebView, url: String, message: String, result: JsResult): Boolean {
+            result.cancel()
+            return true
+        }
 
         override fun onJsPrompt(
             view: WebView, url: String, message: String, defaultValue: String?, result: JsPromptResult,
         ): Boolean {
-            val input = android.widget.EditText(view.context).apply { setText(defaultValue ?: "") }
-            return showJsDialog(view, message, result, confirmOnly = false, input = input) {
-                result.confirm(input.text.toString())
-            }
+            result.cancel()
+            return true
         }
 
-        private fun showJsDialog(
-            view: WebView,
-            message: String,
-            result: JsResult,
-            confirmOnly: Boolean,
-            input: android.widget.EditText? = null,
-            onConfirm: (() -> Unit)? = null,
+        override fun onJsBeforeUnload(
+            view: WebView, url: String, message: String, result: JsResult,
         ): Boolean {
-            JsDialogState.isOpen = true
-            var answered = false
-            fun answer(confirm: Boolean) {
-                if (answered) return
-                answered = true
-                JsDialogState.isOpen = false
-                if (confirm) (onConfirm ?: { result.confirm() })() else result.cancel()
-            }
-            return try {
-                val builder = android.app.AlertDialog.Builder(view.context)
-                    .setMessage(message)
-                    .setPositiveButton(android.R.string.ok) { _, _ -> answer(true) }
-                    .setOnCancelListener { answer(false) }
-                if (!confirmOnly) {
-                    builder.setNegativeButton(android.R.string.cancel) { _, _ -> answer(false) }
-                }
-                if (input != null) builder.setView(input)
-                builder.show()
-                true
-            } catch (_: Exception) {
-                // No window to show it in (e.g. wallpaper): cancel instead of hanging the page.
-                answer(false)
-                true
-            }
+            result.confirm()
+            return true
         }
 
         override fun onPermissionRequest(request: PermissionRequest) {
