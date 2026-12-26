@@ -16,7 +16,11 @@ import com.loomview.app.data.datastore.SettingsDataStore
 import com.loomview.app.ui.settings.SettingsActivity
 import com.loomview.app.ui.theme.LoomviewTheme
 import com.loomview.app.ui.viewer.ViewerActivity
+import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -26,6 +30,9 @@ import javax.inject.Inject
 class BrowserActivity : ComponentActivity() {
 
     private val viewModel: BrowserViewModel by viewModels()
+
+    /** N-8: guards against double-tap launching two viewers/pickers. */
+    private var openingFile = false
 
     @Inject
     lateinit var settingsDataStore: SettingsDataStore
@@ -47,13 +54,21 @@ class BrowserActivity : ComponentActivity() {
                     viewModel = viewModel,
                     onImportClick = { openDocumentLauncher.launch(arrayOf("text/html", "*/*")) },
                     onFileClick = { uriString ->
-                        // A-3: a revoked/temporary grant must not open a dead viewer;
-                        // prompt reselection through the picker instead.
-                        if (viewModel.canRead(uriString)) {
-                            openInViewer(android.net.Uri.parse(uriString), grantedPersistable = true)
-                        } else {
-                            Toast.makeText(this, R.string.error_permission_lost, Toast.LENGTH_LONG).show()
-                            openDocumentLauncher.launch(arrayOf("text/html", "*/*"))
+                        // A-3/N-8: check readability off the UI thread (a slow
+                        // provider must not freeze the screen); a revoked grant
+                        // prompts reselection instead of opening a dead viewer.
+                        if (!openingFile) {
+                            openingFile = true
+                            lifecycleScope.launch {
+                                val readable = withContext(Dispatchers.IO) { viewModel.canRead(uriString) }
+                                openingFile = false
+                                if (readable) {
+                                    openInViewer(android.net.Uri.parse(uriString), grantedPersistable = true)
+                                } else {
+                                    Toast.makeText(this@BrowserActivity, R.string.error_permission_lost, Toast.LENGTH_LONG).show()
+                                    openDocumentLauncher.launch(arrayOf("text/html", "*/*"))
+                                }
+                            }
                         }
                     },
                     onSettingsClick = {
@@ -72,6 +87,11 @@ class BrowserActivity : ComponentActivity() {
             }
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        startActivity(intent)
+        try {
+            startActivity(intent)
+        } catch (_: SecurityException) {
+            // Grant vanished between the check and the launch: prompt reselection.
+            Toast.makeText(this, R.string.error_permission_lost, Toast.LENGTH_LONG).show()
+        }
     }
 }
