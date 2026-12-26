@@ -22,8 +22,6 @@ import java.io.ByteArrayInputStream
 
 private const val TAG = "LoomviewWebView"
 
-private const val RESTORE_THROTTLE_MS = 2_000L
-
 /** Logs only in debug builds, and never logs URLs (content:// URIs carry file names / document ids). */
 private fun debugLog(message: String) {
     if (BuildConfig.DEBUG) Log.d(TAG, message)
@@ -90,8 +88,8 @@ class LoomviewWebViewClient(
      * [loadLoomviewDocument] records [documentUrl] before loading and UrlPolicy compares
      * documents tolerantly across percent-encoding differences.
      *
-     * A blocked main-frame navigation would commit the 403 response as the new page, so the
-     * original document is restored on the UI thread instead of leaving a blank page.
+     * A blocked main-frame navigation answers 204 No Content, which keeps the
+     * current document displayed instead of committing an error page.
      */
     override fun shouldInterceptRequest(
         view: WebView,
