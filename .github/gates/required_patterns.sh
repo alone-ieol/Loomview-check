@@ -20,9 +20,10 @@ CONFIG=app/src/main/java/com/loomview/app/util/WebViewConfigurator.kt
 SETWP=app/src/main/java/com/loomview/app/ui/viewer/SetWallpaperViewModel.kt
 ENGINE=app/src/main/java/com/loomview/app/wallpaper/LoomviewLiveWallpaper.kt
 
-# 1. Viewer entry validation, with an abort (return/finish) shortly after it.
-require "viewer entry validates source" "$VIEWER" 'UrlPolicy\.isAllowedSource'
-if grep -A8 'UrlPolicy\.isAllowedSource' "$VIEWER" | grep -qE '\b(return|finish\(\))'; then
+# 1. Viewer entry validation with its exact abort guard (N-7: presence of a
+# return/finish nearby is not enough; deleting the return must fail here).
+require "viewer entry validates source" "$VIEWER" 'if \(uri != null && !UrlPolicy\.isAllowedSource\(uri\)\)'
+if grep -A1 'if (loadedUriString == null) finish()' "$VIEWER" | grep -qE '^\s*return\s*$'; then
   echo "ok   viewer entry aborts after failed validation"
 else
   echo "::error::missing required validation: viewer entry aborts after failed validation ($VIEWER)"
@@ -42,7 +43,8 @@ require "wallpaper engine validates source" "$ENGINE" 'UrlPolicy\.isAllowedSourc
 # 5. Navigation filter: shouldOverrideUrlLoading + main-frame intercept (POST).
 require "navigation filter present" "$CONFIG" 'override fun shouldOverrideUrlLoading'
 require "navigation judged by UrlPolicy" "$CONFIG" 'UrlPolicy\.isAllowedNavigation'
-require "main-frame requests judged by UrlPolicy" "$CONFIG" 'UrlPolicy\.isAllowedMainFrameRequest'
+require "navigation result returned" "$CONFIG" 'return !allowed'
+require "main-frame requests judged by UrlPolicy" "$CONFIG" 'if \(UrlPolicy\.isAllowedMainFrameRequest\(url, documentUrl\)\) return null'
 
 if [ "$fail" -ne 0 ]; then
   echo "Required validation patterns missing - see the errors above."
