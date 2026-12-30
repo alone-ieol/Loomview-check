@@ -10,6 +10,7 @@ import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -152,6 +153,7 @@ fun WebView.applyLoomviewBaseSettings(
     isWallpaperMode: Boolean,
     onPageFinished: ((WebView) -> Unit)? = null,
     onRendererGone: ((WebView, Boolean) -> Unit)? = null,
+    onShowFileChooser: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean)? = null,
 ) {
     settings.apply {
         javaScriptEnabled = true
@@ -239,6 +241,15 @@ fun WebView.applyLoomviewBaseSettings(
             result.confirm()
             return true
         }
+
+        // <input type=file>: only the viewer supplies a handler (user picks
+        // the file in the system picker; the page receives only what was
+        // picked). Wallpaper mode has no handler, so the chooser is refused.
+        override fun onShowFileChooser(
+            view: WebView,
+            filePathCallback: ValueCallback<Array<Uri>>,
+            fileChooserParams: FileChooserParams,
+        ): Boolean = onShowFileChooser?.invoke(filePathCallback, fileChooserParams) ?: false
 
         override fun onPermissionRequest(request: PermissionRequest) {
             request.deny()
