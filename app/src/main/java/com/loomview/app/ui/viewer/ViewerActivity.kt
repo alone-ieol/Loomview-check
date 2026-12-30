@@ -12,7 +12,6 @@ import android.view.ViewGroup
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebView
-import android.webkit.MimeTypeMap
 import androidx.activity.result.contract.ActivityResultContracts
 import android.widget.FrameLayout
 import android.widget.Toast
@@ -99,9 +98,14 @@ class ViewerActivity : ComponentActivity() {
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
 
     private val fileChooserLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris ->
-        fileChooserCallback?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val uris = if (result.resultCode == RESULT_OK) {
+            WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        } else {
+            null
+        }
+        fileChooserCallback?.onReceiveValue(uris)
         fileChooserCallback = null
     }
 
@@ -275,20 +279,11 @@ class ViewerActivity : ComponentActivity() {
     ): Boolean {
         fileChooserCallback?.onReceiveValue(null)
         fileChooserCallback = callback
-        val types = params.acceptTypes
-            .flatMap { it.split(",") }
-            .map { it.trim() }
-            .mapNotNull { type ->
-                when {
-                    type.contains("/") -> type
-                    type.startsWith(".") ->
-                        MimeTypeMap.getSingleton().getMimeTypeFromExtension(type.drop(1).lowercase())
-                    else -> null
-                }
-            }
-            .distinct()
+        // Use the intent WebView itself builds: it carries the accept types
+        // and multiple-selection flag, and parseResult reads the picked
+        // document(s) back in the form the page expects.
         return try {
-            fileChooserLauncher.launch(if (types.isEmpty()) arrayOf("*/*") else types.toTypedArray())
+            fileChooserLauncher.launch(params.createIntent())
             true
         } catch (_: Exception) {
             fileChooserCallback = null
