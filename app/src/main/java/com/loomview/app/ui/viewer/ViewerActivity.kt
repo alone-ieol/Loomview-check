@@ -9,7 +9,11 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewGroup
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.webkit.MimeTypeMap
+import androidx.activity.result.contract.ActivityResultContracts
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -91,6 +95,16 @@ class ViewerActivity : ComponentActivity() {
     @Inject
     lateinit var thumbnailGenerator: com.loomview.app.util.ThumbnailGenerator
 
+    /** Pending <input type=file> callback; answered by the picker result. */
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        fileChooserCallback?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+        fileChooserCallback = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -100,6 +114,7 @@ class ViewerActivity : ComponentActivity() {
             applyLoomviewBaseSettings(
                 isWallpaperMode = false,
                 onRendererGone = { _, _ -> handleRendererGone() },
+                onShowFileChooser = { callback, params -> showFileChooser(callback, params) },
             )
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -254,6 +269,33 @@ class ViewerActivity : ComponentActivity() {
      * 從三種可能的來源情境取出檔案 Uri，載入一次後記錄，避免重複 loadUrl
      * 同一個 content:// Uri（會導致底層 provider 讀取 session 被重複消耗）。
      */
+    private fun showFileChooser(
+        callback: ValueCallback<Array<Uri>>,
+        params: WebChromeClient.FileChooserParams,
+    ): Boolean {
+        fileChooserCallback?.onReceiveValue(null)
+        fileChooserCallback = callback
+        val types = params.acceptTypes
+            .flatMap { it.split(",") }
+            .map { it.trim() }
+            .mapNotNull { type ->
+                when {
+                    type.contains("/") -> type
+                    type.startsWith(".") ->
+                        MimeTypeMap.getSingleton().getMimeTypeFromExtension(type.drop(1).lowercase())
+                    else -> null
+                }
+            }
+            .distinct()
+        return try {
+            fileChooserLauncher.launch(if (types.isEmpty()) arrayOf("*/*") else types.toTypedArray())
+            true
+        } catch (_: Exception) {
+            fileChooserCallback = null
+            false
+        }
+    }
+
     private fun handleIncomingIntent(intent: Intent) {
         if (webViewDestroyed) return
 
