@@ -80,6 +80,21 @@ class UrlPolicyTest {
     }
 
     @Test
+    fun subresource_assetOriginAllowed_navigationBlocked() {
+        val asset = "https://assets.loomview.local/model/haru.model3.json"
+        assertTrue(UrlPolicy.isAllowedSubresource(asset, doc))
+        assertTrue(UrlPolicy.isAllowedSubresource(asset, null))
+        // Sub-resources only: top-level / POST navigation to it stays blocked.
+        assertFalse(UrlPolicy.isAllowedNavigation(asset, doc))
+        assertFalse(UrlPolicy.isAllowedMainFrameRequest(asset, doc))
+        // Lookalike hosts are ordinary remote URLs.
+        assertEquals(
+            BuildConfig.ALLOW_REMOTE_CONTENT,
+            UrlPolicy.isAllowedSubresource("https://assets.loomview.local.evil.com/a.png", doc),
+        )
+    }
+
+    @Test
     fun mainFrameRequest_postNavigationTargetsBlocked() {
         // shouldOverrideUrlLoading is not called for POST, so the intercept layer must
         // refuse these main-frame targets itself. Remote stays blocked regardless of
