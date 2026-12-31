@@ -60,6 +60,11 @@
     <string name="menu_open_with">系統開啟方式</string>
     <string name="menu_add_favorite">加入收藏</string>
     <string name="menu_remove_favorite">取消收藏</string>
+    <string name="menu_link_asset_folder">連結素材資料夾</string>
+    <string name="menu_change_asset_folder">變更素材資料夾</string>
+    <string name="menu_unlink_asset_folder">取消連結素材資料夾</string>
+    <string name="toast_asset_folder_linked">已連結素材資料夾</string>
+    <string name="toast_asset_folder_unlinked">已取消連結素材資料夾</string>
     <string name="content_desc_back">返回</string>
     <string name="content_desc_menu">選單</string>
     
