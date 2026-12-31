@@ -25,6 +25,7 @@ import com.loomview.app.util.WebViewWatchdog
 import com.loomview.app.util.applyLoomviewBaseSettings
 import com.loomview.app.util.buildFpsCapScript
 import com.loomview.app.util.loadLoomviewDocument
+import com.loomview.app.util.setAssetTreeUri
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -85,6 +86,8 @@ class LoomviewLiveWallpaper : WallpaperService() {
                 },
         )
         private var currentUriString: String? = null
+        private var assetLinks: Map<String, String> = emptyMap()
+        private var appliedAssetTreeUri: String? = null
         private var isVisibleState = false
         private var renderQuality = RenderQuality.STANDARD
         private var pauseWhenScreenOff = true
@@ -187,6 +190,7 @@ class LoomviewLiveWallpaper : WallpaperService() {
                             lastRenderWidth = 0
                             lastRenderHeight = 0
                         }
+                        applyAssetTree(reloadIfChanged = false)
                         webView?.loadLoomviewDocument(uri)
                         updateWebViewScale()
                         updateRenderingState()
@@ -194,6 +198,12 @@ class LoomviewLiveWallpaper : WallpaperService() {
                 }
             }
 
+            engineScope.launch {
+                settingsDataStore.assetFolderLinks.collectLatest { links ->
+                    assetLinks = links
+                    applyAssetTree(reloadIfChanged = true)
+                }
+            }
             engineScope.launch {
                 settingsDataStore.renderQuality.collectLatest { 
                     renderQuality = it
@@ -231,6 +241,25 @@ class LoomviewLiveWallpaper : WallpaperService() {
                 onPageFinished = { applyFpsCapToWebView() },
                 onRendererGone = { _, _ -> handleRendererGone(hung = false) },
             )
+            setAssetTreeUri(appliedAssetTreeUri?.let { Uri.parse(it) })
+        }
+
+        /**
+         * Applies the asset tree linked to the wallpaper document. A changed
+         * link reloads the document so asset requests see the new state; a
+         * lost permission simply yields 404s from the server, never a crash.
+         */
+        private fun applyAssetTree(reloadIfChanged: Boolean) {
+            val treeUri = currentUriString?.let { assetLinks[it] }
+            if (treeUri == appliedAssetTreeUri) {
+                webView?.setAssetTreeUri(treeUri?.let { Uri.parse(it) })
+                return
+            }
+            appliedAssetTreeUri = treeUri
+            webView?.setAssetTreeUri(treeUri?.let { Uri.parse(it) })
+            if (reloadIfChanged) {
+                currentUriString?.let { webView?.loadLoomviewDocument(Uri.parse(it)) }
+            }
         }
 
         /**
