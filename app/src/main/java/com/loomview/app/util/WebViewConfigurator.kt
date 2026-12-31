@@ -45,6 +45,14 @@ class LoomviewWebViewClient(
     @Volatile
     var documentUrl: String? = null
 
+    /**
+     * SAF tree linked to [documentUrl] by the user, or null. Asset-origin
+     * sub-resources are served from this tree only; null answers 404.
+     * Read from the IO thread in shouldInterceptRequest.
+     */
+    @Volatile
+    var assetTreeUri: Uri? = null
+
     override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
         debugLog("onPageStarted")
     }
@@ -104,6 +112,9 @@ class LoomviewWebViewClient(
             // into an error page and the restore reload lost the race).
             return WebResourceResponse("text/plain", "utf-8", 204, "No Content", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }
+        // Asset origin: always answered locally (tree file or 404), never
+        // passed through to the network stack.
+        if (AssetOrigin.isAssetUrl(url)) return AssetFolderServer.serve(view.context.contentResolver, assetTreeUri, url)
         if (UrlPolicy.isAllowedSubresource(url, documentUrl)) return null
         debugLog("blocked subresource: scheme=${request.url.scheme}")
         return blockedResponse()
@@ -274,6 +285,11 @@ fun WebView.applyLoomviewBaseSettings(
  * Loads [uri] as the document of this WebView, after checking it against [UrlPolicy.isAllowedSource].
  * Returns false (and loads nothing) for anything that is not a content:// URI.
  */
+/** Links (or unlinks, with null) the asset folder tree served to this WebView's document. */
+fun WebView.setAssetTreeUri(treeUri: Uri?) {
+    (webViewClient as? LoomviewWebViewClient)?.assetTreeUri = treeUri
+}
+
 fun WebView.loadLoomviewDocument(uri: Uri): Boolean {
     if (!UrlPolicy.isAllowedSource(uri)) return false
     val url = uri.toString()

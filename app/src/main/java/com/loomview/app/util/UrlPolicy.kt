@@ -14,9 +14,12 @@ import com.loomview.app.BuildConfig
  *  - Document source: only SAF-style content:// URIs. Never http(s), file://, javascript:, intent://, ...
  *    (ViewerActivity is exported, so explicit intents from any app reach it.)
  *  - Top-level navigation: only the loaded document itself (ignoring query/fragment) or about:blank.
- *  - Sub-resources: data:/blob:/about: always; http/https/ws/wss only when ALLOW_REMOTE_CONTENT is set at
- *    build time; content:// only if it is the loaded document itself; everything else (file:, ftp:, ...)
- *    is blocked.
+ *  - Sub-resources: data:/blob:/about: always; the virtual asset origin
+ *    (https://assets.loomview.local/, answered locally from a user-linked
+ *    folder tree, never the network); http/https/ws/wss only when
+ *    ALLOW_REMOTE_CONTENT is set at build time; content:// only if it is the
+ *    loaded document itself; everything else (file:, ftp:, ...) is blocked.
+ *    Navigation to the asset origin stays blocked: it is sub-resources only.
  *
  * Limits: shouldInterceptRequest does not see WebSocket/WebRTC traffic, and it is not guaranteed to be
  * invoked for every content:// request. The hard guarantee for "no network" is the missing INTERNET
@@ -50,7 +53,9 @@ object UrlPolicy {
 
     /** Whether a sub-resource request may proceed. */
     fun isAllowedSubresource(target: String, document: String?): Boolean =
-        when (schemeOf(target)) {
+        if (AssetOrigin.isAssetUrl(target)) {
+            true
+        } else when (schemeOf(target)) {
             "data", "blob", "about" -> true
             "http", "https", "ws", "wss" -> BuildConfig.ALLOW_REMOTE_CONTENT
             "content" -> document != null && sameDocument(target, document)
@@ -86,7 +91,7 @@ object UrlPolicy {
  * "a b.html" with "a+b.html"). Returns null on malformed percent-encoding.
  * Pure JVM so UrlPolicy stays unit-testable without android.net.Uri.
  */
-private fun percentDecode(value: String): String? {
+internal fun percentDecode(value: String): String? {
     if ('%' !in value) return value
     val bytes = java.io.ByteArrayOutputStream(value.length)
     var i = 0
