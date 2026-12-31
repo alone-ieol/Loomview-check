@@ -46,6 +46,10 @@ require "navigation judged by UrlPolicy" "$CONFIG" 'UrlPolicy\.isAllowedNavigati
 require "navigation result returned" "$CONFIG" 'return !allowed'
 require "main-frame requests judged by UrlPolicy" "$CONFIG" 'if \(UrlPolicy\.isAllowedMainFrameRequest\(url, documentUrl\)\) return null'
 
+# 6. Asset origin is always answered locally (tree file or 404), never
+# passed through to the network stack.
+require "asset origin intercepted locally" "$CONFIG" 'if \(AssetOrigin\.isAssetUrl\(url\)\) return AssetFolderServer\.serve'
+
 if [ "$fail" -ne 0 ]; then
   echo "Required validation patterns missing - see the errors above."
   exit 1

@@ -28,6 +28,9 @@ MUTATIONS = [
         "UrlPolicy.isAllowedSource", "true /*removed*/")),
     ("wallpaper engine validation deleted", E, lambda t: t.replace(
         "UrlPolicy.isAllowedSource", "true /*removed*/")),
+    ("asset origin local intercept deleted", C, lambda t: t.replace(
+        "if (AssetOrigin.isAssetUrl(url)) return AssetFolderServer.serve",
+        "if (false) return AssetFolderServer.serve")),
 ]
 
 
