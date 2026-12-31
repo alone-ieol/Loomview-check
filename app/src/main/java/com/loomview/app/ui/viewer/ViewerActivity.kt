@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.collectAsState
 import com.loomview.app.data.datastore.AppLanguage
@@ -34,6 +35,8 @@ import com.loomview.app.util.UrlPolicy
 import com.loomview.app.util.WebViewWatchdog
 import com.loomview.app.util.applyLoomviewBaseSettings
 import com.loomview.app.util.loadLoomviewDocument
+import com.loomview.app.util.setAssetTreeUri
+import kotlinx.coroutines.launch
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -93,6 +96,39 @@ class ViewerActivity : ComponentActivity() {
 
     @Inject
     lateinit var thumbnailGenerator: com.loomview.app.util.ThumbnailGenerator
+
+    /** Asset folder links (htmlUri -> treeUri), kept current from DataStore. */
+    private var assetLinks: Map<String, String> = emptyMap()
+
+    /** Tree URI currently applied to the WebView client, to detect changes. */
+    private var appliedAssetTreeUri: String? = null
+
+    private var assetFolderLinkedState by mutableStateOf(false)
+
+    private val assetFolderLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { treeUri ->
+        val htmlUri = loadedUriString
+        if (treeUri != null && htmlUri != null) {
+            val persisted = try {
+                contentResolver.takePersistableUriPermission(
+                    treeUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+                true
+            } catch (_: SecurityException) {
+                false
+            }
+            if (persisted) {
+                lifecycleScope.launch {
+                    settingsDataStore.setAssetFolderLink(htmlUri, treeUri.toString())
+                    Toast.makeText(this@ViewerActivity, R.string.toast_asset_folder_linked, Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                Toast.makeText(this, R.string.error_permission_lost, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     /** Pending <input type=file> callback; answered by the picker result. */
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
@@ -179,6 +215,16 @@ class ViewerActivity : ComponentActivity() {
                         onBack = { onBackPressedDispatcher.onBackPressed() },
                         onToggleFavorite = viewModel::toggleFavorite,
                         onApplyWallpaper = setWallpaperViewModel::applyAsWallpaper,
+                        assetFolderLinked = assetFolderLinkedState,
+                        onLinkAssetFolder = { assetFolderLauncher.launch(null) },
+                        onUnlinkAssetFolder = {
+                            loadedUriString?.let { htmlUri ->
+                                lifecycleScope.launch {
+                                    settingsDataStore.removeAssetFolderLink(htmlUri)
+                                    Toast.makeText(this@ViewerActivity, R.string.toast_asset_folder_unlinked, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
                     )
                 }
             }
@@ -186,6 +232,13 @@ class ViewerActivity : ComponentActivity() {
         rootLayout.addView(overlayComposeView)
 
         setContentView(rootLayout)
+
+        lifecycleScope.launch {
+            settingsDataStore.assetFolderLinks.collect { links ->
+                assetLinks = links
+                applyAssetTree(reloadIfChanged = true)
+            }
+        }
 
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -291,6 +344,23 @@ class ViewerActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Applies the asset tree linked to the current document (if any) to the
+     * WebView client. When the link changes under an already-loaded document
+     * (link/unlink in the menu, or the stored map arriving after load), the
+     * page is reloaded so its asset requests see the new state.
+     */
+    private fun applyAssetTree(reloadIfChanged: Boolean) {
+        val treeUri = loadedUriString?.let { assetLinks[it] }
+        assetFolderLinkedState = treeUri != null
+        if (treeUri == appliedAssetTreeUri) return
+        appliedAssetTreeUri = treeUri
+        if (webViewUsable()) {
+            webView.setAssetTreeUri(treeUri?.let { Uri.parse(it) })
+            if (reloadIfChanged && loadedUriString != null) webView.reload()
+        }
+    }
+
     private fun handleIncomingIntent(intent: Intent) {
         if (webViewDestroyed) return
 
@@ -317,8 +387,9 @@ class ViewerActivity : ComponentActivity() {
         uri?.let { resolvedUri ->
             viewModel.loadFile(resolvedUri, grantedPersistable)
             if (resolvedUri.toString() != loadedUriString) {
-                webView.loadLoomviewDocument(resolvedUri)
                 loadedUriString = resolvedUri.toString()
+                applyAssetTree(reloadIfChanged = false)
+                webView.loadLoomviewDocument(resolvedUri)
             }
         }
     }

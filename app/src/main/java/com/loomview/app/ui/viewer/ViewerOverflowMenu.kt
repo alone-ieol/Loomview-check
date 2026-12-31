@@ -15,6 +15,9 @@ fun ViewerOverflowMenu(
     onSetWallpaper: () -> Unit,
     onToggleFavorite: () -> Unit,
     onShowFileInfo: () -> Unit,
+    assetFolderLinked: Boolean,
+    onLinkAssetFolder: () -> Unit,
+    onUnlinkAssetFolder: () -> Unit,
 ) {
     val strSetWallpaper = stringResource(R.string.menu_set_wallpaper)
     val strFavorite = stringResource(if (isFavorite) R.string.menu_remove_favorite else R.string.menu_add_favorite)
@@ -33,5 +36,22 @@ fun ViewerOverflowMenu(
             text = { Text(strFileInfo) },
             onClick = onShowFileInfo,
         )
+        DropdownMenuItem(
+            text = {
+                Text(
+                    stringResource(
+                        if (assetFolderLinked) R.string.menu_change_asset_folder
+                        else R.string.menu_link_asset_folder
+                    )
+                )
+            },
+            onClick = onLinkAssetFolder,
+        )
+        if (assetFolderLinked) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.menu_unlink_asset_folder)) },
+                onClick = onUnlinkAssetFolder,
+            )
+        }
     }
 }

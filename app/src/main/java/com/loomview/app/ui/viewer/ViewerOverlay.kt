@@ -42,6 +42,9 @@ fun ViewerOverlay(
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
     onApplyWallpaper: suspend (Uri) -> Boolean,
+    assetFolderLinked: Boolean,
+    onLinkAssetFolder: () -> Unit,
+    onUnlinkAssetFolder: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     var showWallpaperSheet by remember { mutableStateOf(false) }
@@ -92,6 +95,15 @@ fun ViewerOverlay(
                         onShowFileInfo = {
                             menuExpanded = false
                             showFileInfo = true
+                        },
+                        assetFolderLinked = assetFolderLinked,
+                        onLinkAssetFolder = {
+                            menuExpanded = false
+                            onLinkAssetFolder()
+                        },
+                        onUnlinkAssetFolder = {
+                            menuExpanded = false
+                            onUnlinkAssetFolder()
                         },
                     )
                 },
