@@ -60,6 +60,11 @@
     <string name="menu_open_with">Open with...</string>
     <string name="menu_add_favorite">Add to Favorites</string>
     <string name="menu_remove_favorite">Remove from Favorites</string>
+    <string name="menu_link_asset_folder">Link Asset Folder</string>
+    <string name="menu_change_asset_folder">Change Asset Folder</string>
+    <string name="menu_unlink_asset_folder">Unlink Asset Folder</string>
+    <string name="toast_asset_folder_linked">Asset folder linked</string>
+    <string name="toast_asset_folder_unlinked">Asset folder unlinked</string>
     <string name="content_desc_back">Back</string>
     <string name="content_desc_menu">Menu</string>
     
