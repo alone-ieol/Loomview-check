@@ -13,6 +13,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -44,6 +45,7 @@ class SettingsDataStore @Inject constructor(
         val DEFAULT_FOLDER_URI = stringPreferencesKey("default_folder_uri")
         val APP_THEME = stringPreferencesKey("app_theme") // LIGHT / DARK / SYSTEM
         val APP_LANGUAGE = stringPreferencesKey("app_language") // SYSTEM / EN / ZH_TW
+        val ASSET_FOLDER_LINKS = stringPreferencesKey("asset_folder_links") // JSON: htmlUri -> treeUri
     }
 
     /**
@@ -116,6 +118,40 @@ class SettingsDataStore @Inject constructor(
 
     suspend fun setAppLanguage(language: AppLanguage) {
         context.dataStore.edit { it[Keys.APP_LANGUAGE] = language.name }
+    }
+
+    /**
+     * Asset folder links: HTML document URI -> SAF tree URI the user linked
+     * to it in the Viewer. Only that tree is served to that document via the
+     * virtual asset origin. A malformed stored value reads as no links.
+     */
+    val assetFolderLinks: Flow<Map<String, String>> =
+        safeData.map { prefs -> decodeAssetFolderLinks(prefs[Keys.ASSET_FOLDER_LINKS]) }
+
+    suspend fun setAssetFolderLink(htmlUri: String, treeUri: String) {
+        context.dataStore.edit { prefs ->
+            val links = decodeAssetFolderLinks(prefs[Keys.ASSET_FOLDER_LINKS]).toMutableMap()
+            links[htmlUri] = treeUri
+            prefs[Keys.ASSET_FOLDER_LINKS] = JSONObject(links as Map<*, *>).toString()
+        }
+    }
+
+    suspend fun removeAssetFolderLink(htmlUri: String) {
+        context.dataStore.edit { prefs ->
+            val links = decodeAssetFolderLinks(prefs[Keys.ASSET_FOLDER_LINKS]).toMutableMap()
+            links.remove(htmlUri)
+            prefs[Keys.ASSET_FOLDER_LINKS] = JSONObject(links as Map<*, *>).toString()
+        }
+    }
+
+    private fun decodeAssetFolderLinks(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return try {
+            val json = JSONObject(raw)
+            json.keys().asSequence().associateWith { json.getString(it) }
+        } catch (_: Exception) {
+            emptyMap()
+        }
     }
 }
 
